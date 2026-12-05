@@ -1032,7 +1032,7 @@
     PENG.filter(c => vis[c]).forEach(c => {
       const u = by(D.unit, 'kode_unit', c); if (!u) return;
       const nd = m.byU[c], any = !!nd && nd.all > 0, open = any && !!fold.open[c];
-      h += '<button class="nav-sub' + (state.route === 'folder' && fold.hl === c ? ' active' : '') + (any ? '' : ' nv-empty') + '"' + (any ? ' data-act="nav-fd" data-k="' + esc(c) + '"' : ' disabled') + ' title="' + esc(c + SEP + u.nama_unit) + (any ? '' : ' (belum ada data)') + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
+      h += '<button class="nav-sub' + (state.route === 'folder' && fold.hl === c ? ' active' : '') + '" data-act="nav-fd" data-k="' + esc(c) + '" title="' + esc(c + SEP + u.nama_unit) + (any ? '' : ' (belum ada data)') + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
     });
     return '<div class="nav-tree">' + h + '</div>';
   }
