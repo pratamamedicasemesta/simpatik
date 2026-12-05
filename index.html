@@ -1040,7 +1040,7 @@
     const sec = t => '<div class="nav-sec">' + esc(t) + '</div>';
     const item = (r, i, t) => '<button class="nav-item' + (state.route === r ? ' active' : '') + '" data-go="' + r + '"><span class="nav-ico">' + i + '</span><span>' + esc(t) + '</span></button>';
     let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard'), any = false;
-    const grp = (title, list) => { if (list.length) { h += sec(title) + list.join(''); any = true; } };
+    const grp = (title, list) => { if (list.length) { h += (['Input', 'Database', 'Laporan'].indexOf(title) > -1 ? '<div style="height:10px"></div>' : sec(title)) + list.join(''); any = true; } };
     if (routeAllowed('folder') && PENG.some(c => visibleUnits()[c])) { h += sec('Pengorganisasian') + folderTreeHtml(); any = true; }
     const inp = BID.filter(b => routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, 'Input ' + b.judul));
     if (routeAllowed('rh')) inp.push(item('rh', ICON.rh, 'Input Rekam Medis'));
