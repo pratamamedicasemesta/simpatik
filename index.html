@@ -1040,16 +1040,16 @@
     const sec = t => '<div class="nav-sec">' + esc(t) + '</div>';
     const item = (r, i, t) => '<button class="nav-item' + (state.route === r ? ' active' : '') + '" data-go="' + r + '"><span class="nav-ico">' + i + '</span><span>' + esc(t) + '</span></button>';
     let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard'), any = false;
-    const grp = (title, list) => { if (list.length) { h += (['Input', 'Database', 'Laporan'].indexOf(title) > -1 ? '<div style="height:10px"></div>' : sec(title)) + list.join(''); any = true; } };
+    const grp = (title, list) => { if (list.length) { h += sec(title) + list.join(''); any = true; } };
     if (routeAllowed('folder') && PENG.some(c => visibleUnits()[c])) { h += sec('Pengorganisasian') + folderTreeHtml(); any = true; }
-    const inp = BID.filter(b => routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, 'Input ' + b.judul));
-    if (routeAllowed('rh')) inp.push(item('rh', ICON.rh, 'Input Rekam Medis'));
+    const inp = BID.filter(b => routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, b.judul));
+    if (routeAllowed('rh')) inp.push(item('rh', ICON.rh, 'Rekam Medis'));
     grp('Input', inp);
-    const db = BID.filter(b => routeAllowed('db:' + b.k)).map(b => item('db:' + b.k, ICON['rm-db'], 'Database ' + b.judul));
-    if (routeAllowed('rhdb')) db.push(item('rhdb', ICON['rm-db'], 'Database Rekam Medis'));
+    const db = BID.filter(b => routeAllowed('db:' + b.k)).map(b => item('db:' + b.k, ICON['rm-db'], b.judul));
+    if (routeAllowed('rhdb')) db.push(item('rhdb', ICON['rm-db'], 'Rekam Medis'));
     grp('Database', db);
-    const lp = BID.filter(b => routeAllowed('lp:' + b.k)).map(b => item('lp:' + b.k, ICON.lap, 'Laporan ' + b.judul));
-    if (routeAllowed('lap')) lp.push(item('lap', ICON.lap, 'Laporan Rekam Medis'));
+    const lp = BID.filter(b => routeAllowed('lp:' + b.k)).map(b => item('lp:' + b.k, ICON.lap, b.judul));
+    if (routeAllowed('lap')) lp.push(item('lap', ICON.lap, 'Rekam Medis'));
     if (routeAllowed('rm-rekap')) lp.push(item('rm-rekap', ICON['rm-rekap'], 'Rekap Layanan'));
     grp('Laporan', lp);
     grp('Modul', ['Modul', 'Kategori', 'Jenis'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t], 'Master ' + t)));
