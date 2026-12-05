@@ -437,7 +437,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 10, NEED_CODE_REV = 6;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 11, NEED_CODE_REV = 7;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -600,13 +600,13 @@
   function qBatchJob(head, rows) {
     const id = newJobId();
     const jenis = head.jenis === 'K' ? 'K' : 'P';
-    const tmps = rows.map((r, i) => Object.assign({ id: '~' + id + '_' + i, tanggal: head.tanggal, kode_unit: head.kode_unit, dibuat_oleh: state.me ? state.me.username : '' }, r, { jenis_input: jenis, jumlah: String(num(r.laki) + num(r.perempuan)) }, jenis === 'K' ? { kode_periksa: '', kode_petugas: '' } : {}, { _pend: id, _new: 1 }));
+    const tmps = rows.map((r, i) => Object.assign({ id: '~' + id + '_' + i, tanggal: head.tanggal, kode_unit: head.kode_unit, dibuat_oleh: state.me ? state.me.username : '' }, r, { jenis_input: jenis, jumlah: String(num(r.laki) + num(r.perempuan)) }, jenis === 'K' ? { kode_periksa: '' } : {}, { _pend: id, _new: 1 }));
     return qPush({
       id: id, kind: 'create', dk: 'layanan', tbl: 'Layanan', fn: 'saveLayananBatch', args: [head, rows], batch: true,
       label: (jenis === 'K' ? 'Input kunjungan ' : 'Input pelayanan ') + head.kode_unit + ' · ' + fmtShort(head.tanggal) + ' (' + rows.length + ' baris)', tmp: tmps,
       apply() { tmps.forEach(t => { if (!D.layanan.some(r => r.id === t.id)) D.layanan.push(t); }); },
       undo() { D.layanan = D.layanan.filter(r => r._pend !== id); },
-      fix() { state.draft = { head: head, rows: rows }; go(jenis === 'K' ? 'ink' : 'in'); }
+      fix() { state.draft = { head: head, rows: rows }; go('in:' + (bidKeyOfUnit(head.kode_unit) || 'kun')); }
     });
   }
   function qDelJob(tbl, key) {
@@ -687,6 +687,8 @@
     try {
       if (r === 'folder' && $('#lyBody')) renderLayananBody('folder');
       else if (r === 'rm-db' && $('#lyBody')) renderLayananBody('rmdb');
+      else if (r.indexOf('db:') === 0 && $('#lyBody')) renderLayananBody(r);
+      else if (r === 'rhdb' && $('#rhList')) renderRhList();
       else if (r === 'rm-rekap' && $('#rkBody')) renderRekapBody();
       else if (r === 'rh' && $('#rhList')) renderRhList();
       else if (r.indexOf('m:') === 0 && $('#mTable')) renderMasterBody(UNIT_LV[r.slice(2)] !== undefined ? 'Unit' : r.slice(2));
@@ -703,7 +705,7 @@
     qRender(); qRefreshView();
     if (a === 'q-fix' && job.fix) {
       // form Perbaiki dibuka di atas daftar, bukan di atas halaman input (id kolom form akan kembar)
-      if ((state.route === 'in' || state.route === 'ink') && !job.batch) go('folder');
+      if (/^in:/.test(state.route) && !job.batch) go('db:' + state.route.slice(3));
       job.fix();
     }
   }
@@ -763,7 +765,23 @@
   const indentOpts = (list, kf, nf) => list.map(x => ({ v: x.u[kf], l: '  '.repeat(x.depth) + (x.depth ? '└ ' : '') + x.u[kf] + SEP + x.u[nf] }));
 
   // Pilihan untuk form layanan
+  // Bidang layanan = satu menu Input / Database / Laporan, dikaitkan dengan satu modul (huruf kode unit)
+  const BID = [
+    { k: 'kun', judul: 'Kunjungan', mod: 'N', kind: 'K', ico: '🧍' },
+    { k: 'tin', judul: 'Tindakan', mod: 'R', kind: 'P', ico: '💉' },
+    { k: 'fis', judul: 'Fisioterapi', mod: 'Q', kind: 'P', ico: '🏃' },
+    { k: 'lab', judul: 'Laboratorium', mod: 'S', kind: 'P', ico: '🧪' },
+    { k: 'rad', judul: 'Radiologi', mod: 'P', kind: 'P', ico: '🩻' }
+  ];
+  const bidOf = k => BID.find(b => b.k === k) || null;
+  const bidKeyOfUnit = c => { const ch = unitChain(c), m = ch.length ? ch[ch.length - 1] : c; return (BID.find(b => b.mod === m) || {}).k || ''; };
+  const rootOfUnit = c => { const ch = unitChain(c); return ch.length ? ch[ch.length - 1] : c; };
+  const PENG = ['N.02', 'N.03'];   // folder Pengorganisasian yang ditampilkan di menu samping
+  const inPeng = c => PENG.some(p => c === p || String(c).indexOf(p + '.') === 0);
+  const rq = (f, rec) => typeof f.req === 'function' ? f.req(rec) : f.req;
+  const lb = (f, rec) => typeof f.l === 'function' ? f.l(rec) : f.l;
   const inputUnits = () => unitList().filter(x => unitBolehInput(x.u) && layOk(x.u.kode_unit, 'I'));
+  const inputUnitsB = k => { const b = bidOf(k); return b ? inputUnits().filter(x => rootOfUnit(x.u.kode_unit) === b.mod) : []; };
   const unitOpts = () => indentOpts(unitList(), 'kode_unit', 'nama_unit');
   const periksaFor = unit => {
     const ch = unitChain(unit);
@@ -902,7 +920,7 @@
         { n: 'kode_unit', l: 'Unit *', t: 'select', req: 1, opts: () => indentOpts(unitList().filter(x => unitBolehInput(x.u) && layOk(x.u.kode_unit, 'E')), 'kode_unit', 'nama_unit') },
         { n: 'kode_periksa', l: 'Pemeriksaan *', t: 'select', req: 1, opts: rec => periksaOpts(rec.kode_unit), dependsOn: 'kode_unit', ph: '— Pilih Pemeriksaan —', show: rec => jenisOf(rec) !== 'K' },
         { n: 'jaminan', l: 'Jaminan *', t: 'select', req: 1, opts: jaminanOpts },
-        { n: 'kode_petugas', l: 'Petugas *', t: 'select', req: 1, opts: petugasOpts, show: rec => jenisOf(rec) !== 'K' },
+        { n: 'kode_petugas', l: rec => jenisOf(rec) === 'K' ? 'Petugas (boleh kosong)' : 'Petugas *', t: 'select', req: rec => jenisOf(rec) !== 'K', opts: petugasOpts },
         { n: 'laki', l: 'Laki-laki *', t: 'number', req: 1, min: 0, hint: 'Jumlah = Laki-laki + Perempuan' },
         { n: 'perempuan', l: 'Perempuan *', t: 'number', req: 1, min: 0 },
         { n: 'perujuk', l: 'Perujuk *', t: 'select', req: 1, opts: perujukOpts, full: 1 }
@@ -918,15 +936,15 @@
     let inp;
     if (f.t === 'select') {
       const opts = f.opts ? f.opts(rec) : [];
-      inp = '<select id="' + id + '" class="form-control"' + (f.req ? ' required' : '') + (ro ? ' disabled' : '') + '>' + (f.ph === null ? opts.map(o => '<option value="' + esc(o.v) + '"' + (String(o.v) === String(v) ? ' selected' : '') + '>' + esc(o.l) + '</option>').join('') : selectOptionsHtml(opts, v, f.ph)) + '</select>';
+      inp = '<select id="' + id + '" class="form-control"' + (rq(f, rec) ? ' required' : '') + (ro ? ' disabled' : '') + '>' + (f.ph === null ? opts.map(o => '<option value="' + esc(o.v) + '"' + (String(o.v) === String(v) ? ' selected' : '') + '>' + esc(o.l) + '</option>').join('') : selectOptionsHtml(opts, v, f.ph)) + '</select>';
     } else if (f.t === 'number') {
-      inp = '<input id="' + id + '" type="number" min="' + (f.min === undefined ? 1 : f.min) + '" max="99999" step="1" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + '>';
+      inp = '<input id="' + id + '" type="number" min="' + (f.min === undefined ? 1 : f.min) + '" max="99999" step="1" class="form-control" value="' + esc(v) + '"' + (rq(f, rec) ? ' required' : '') + '>';
     } else if (f.t === 'date') {
-      inp = '<input id="' + id + '" type="date" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + (f.n === 'tanggal' ? ' max="' + today() + '"' : '') + '>';
+      inp = '<input id="' + id + '" type="date" class="form-control" value="' + esc(v) + '"' + (rq(f, rec) ? ' required' : '') + (f.n === 'tanggal' ? ' max="' + today() + '"' : '') + '>';
     } else {
-      inp = '<input id="' + id + '" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + (ro ? ' readonly' : '') + ' autocomplete="off">';
+      inp = '<input id="' + id + '" class="form-control" value="' + esc(v) + '"' + (rq(f, rec) ? ' required' : '') + (ro ? ' readonly' : '') + ' autocomplete="off">';
     }
-    return '<div class="fg' + (f.full ? ' full' : '') + '"><label for="' + id + '">' + esc(f.l) + '</label>' + inp + (f.hint ? '<small>' + esc(typeof f.hint === 'function' ? f.hint(rec) : f.hint) + '</small>' : '') + '</div>';
+    return '<div class="fg' + (f.full ? ' full' : '') + '"><label for="' + id + '">' + esc(lb(f, rec)) + '</label>' + inp + (f.hint ? '<small>' + esc(typeof f.hint === 'function' ? f.hint(rec) : f.hint) + '</small>' : '') + '</div>';
   }
   function formHtml(tbl, rec, mode, cancelBtn) {
     const def = DEFS[tbl];
@@ -952,7 +970,7 @@
       const out = {};
       def.fields.forEach(f => { const el = $('#f_' + f.n); out[f.n] = el ? String(el.value).trim() : ''; });
       if (mode === 'update') out[def.key] = rec[def.key];
-      const miss = def.fields.filter(f => f.req && $('#f_' + f.n) && !out[f.n]).map(f => f.l.replace(' *', ''));
+      const miss = def.fields.filter(f => rq(f, rec) && $('#f_' + f.n) && !out[f.n]).map(f => lb(f, rec).replace(' *', ''));
       if (miss.length) { Swal.fire('Belum lengkap', 'Isi: ' + miss.join(', '), 'warning'); return; }
       if (tbl === 'Unit' && unitLvOf(rec) > 0 && !out.kode_induk) { Swal.fire('Belum lengkap', 'Pilih Induk (' + UNIT_LV_NAMA[unitLvOf(rec) - 1] + ').', 'warning'); return; }
       if (def.master && mode === 'create') {
@@ -1010,54 +1028,57 @@
   // Panel navigasi Data Layanan (gaya Pengorganisasian): "Semua" lalu kategori tiap modul. Daftar modul tidak ditampilkan; folder modul dibuka dari tabel.
   function folderTreeHtml() {
     const m = folderModel(), vis = visibleUnits();
-    let h = '<button class="nav-sub' + (state.route === 'folder' && !fold.hl ? ' active' : '') + '" data-act="nav-fd-all"><span class="nv-c">📂</span><span class="nv-t">Semua</span></button>';
-    m.roots.forEach(r => {
-      D.unit.filter(u => u.kode_induk === r && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(u => {
-        const c = u.kode_unit, nd = m.byU[c], any = !!nd && nd.all > 0, open = any && !!fold.open[c];
-        h += '<button class="nav-sub' + (state.route === 'folder' && fold.hl === c ? ' active' : '') + (any ? '' : ' nv-empty') + '"' + (any ? ' data-act="nav-fd" data-k="' + esc(c) + '"' : ' disabled') + ' title="' + esc(c + SEP + u.nama_unit) + (any ? '' : ' (belum ada data)') + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
-      });
+    let h = '';
+    PENG.filter(c => vis[c]).forEach(c => {
+      const u = by(D.unit, 'kode_unit', c); if (!u) return;
+      const nd = m.byU[c], any = !!nd && nd.all > 0, open = any && !!fold.open[c];
+      h += '<button class="nav-sub' + (state.route === 'folder' && fold.hl === c ? ' active' : '') + (any ? '' : ' nv-empty') + '"' + (any ? ' data-act="nav-fd" data-k="' + esc(c) + '"' : ' disabled') + ' title="' + esc(c + SEP + u.nama_unit) + (any ? '' : ' (belum ada data)') + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
     });
     return '<div class="nav-tree">' + h + '</div>';
   }
   function navHtml() {
     const sec = t => '<div class="nav-sec">' + esc(t) + '</div>';
     const item = (r, i, t) => '<button class="nav-item' + (state.route === r ? ' active' : '') + '" data-go="' + r + '"><span class="nav-ico">' + i + '</span><span>' + esc(t) + '</span></button>';
-    let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard');
-    const n = [];
-    if (routeAllowed('in')) n.push(item('in', ICON.in, 'Input Pelayanan'));
-    if (routeAllowed('ink')) n.push(item('ink', ICON.ink, 'Input Kunjungan'));
-    if (routeAllowed('folder')) n.push(item('folder', ICON.folder, 'Data Layanan') + folderTreeHtml());
-    ['Unit', 'Modul', 'Kategori', 'Jenis', 'Pemeriksaan', 'Petugas', 'Jaminan'].forEach(t => { if (routeAllowed('m:' + t)) n.push(item('m:' + t, ICON[t], UNIT_LV[t] !== undefined ? t : DEFS[t].title)); });
-    if (n.length) h += sec('Layanan: N, P, Q, R, S') + n.join('');
-    const u = [];
-    if (routeAllowed('rm-rekap')) u.push(item('rm-rekap', ICON['rm-rekap'], 'Rekap Layanan'));
-    if (routeAllowed('rm-db')) u.push(item('rm-db', ICON['rm-db'], 'Database Layanan'));
-    if (routeAllowed('rh')) u.push(item('rh', ICON.rh, 'Rekam Harian'));
-    if (routeAllowed('lap')) u.push(item('lap', ICON.lap, 'Laporan Harian'));
-    if (routeAllowed('m:Domisili')) u.push(item('m:Domisili', ICON.Domisili, 'Domisili'));
-    if (u.length) h += sec('U. Rekam Medis') + u.join('');
-    if (routeAllowed('m:Pihak')) h += sec('O. Pihak Ketiga') + item('m:Pihak', ICON.Pihak, 'Pihak Ketiga');
+    let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard'), any = false;
+    const grp = (title, list) => { if (list.length) { h += sec(title) + list.join(''); any = true; } };
+    if (routeAllowed('folder') && PENG.some(c => visibleUnits()[c])) { h += sec('Pengorganisasian') + folderTreeHtml(); any = true; }
+    const inp = BID.filter(b => routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, 'Input ' + b.judul));
+    if (routeAllowed('rh')) inp.push(item('rh', ICON.rh, 'Input Rekam Medis'));
+    grp('Input', inp);
+    const db = BID.filter(b => routeAllowed('db:' + b.k)).map(b => item('db:' + b.k, ICON['rm-db'], 'Database ' + b.judul));
+    if (routeAllowed('rhdb')) db.push(item('rhdb', ICON['rm-db'], 'Database Rekam Medis'));
+    grp('Database', db);
+    const lp = BID.filter(b => routeAllowed('lp:' + b.k)).map(b => item('lp:' + b.k, ICON.lap, 'Laporan ' + b.judul));
+    if (routeAllowed('lap')) lp.push(item('lap', ICON.lap, 'Laporan Rekam Medis'));
+    if (routeAllowed('rm-rekap')) lp.push(item('rm-rekap', ICON['rm-rekap'], 'Rekap Layanan'));
+    grp('Laporan', lp);
+    grp('Modul', ['Modul', 'Kategori', 'Jenis'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t], 'Master ' + t)));
+    grp('Master', ['Unit', 'Pemeriksaan', 'Petugas', 'Jaminan', 'Domisili', 'Pihak'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t] || '📋', DEFS[t].title)));
     if (isAdmin()) h += sec('Sistem') + item('akun', ICON.akun, 'Manajemen Akun') + item('pengaturan', ICON.pengaturan, 'Pengaturan Cetak');
-    if (isLimited() && !n.length && !u.length && !routeAllowed('m:Pihak')) h += '<div class="nav-sec">Menu</div><div class="muted" style="padding:6px 14px;font-size:12.5px">Belum ada menu yang diaktifkan. Hubungi Admin.</div>';
+    if (isLimited() && !any) h += '<div class="nav-sec">Menu</div><div class="muted" style="padding:6px 14px;font-size:12.5px">Belum ada menu yang diaktifkan. Hubungi Admin.</div>';
     return h;
   }
+  const firstRoute = pre => BID.map(b => pre + b.k).filter(routeAllowed)[0] || '';
   // Menu yang boleh dibuka akun ini (Admin: semua; lainnya sesuai Atur Akses)
   function routeAllowed(r) {
     if (r === 'none') return false;
     if (r === 'dashboard') return true;
-    if (isAdmin()) return (r !== 'in' && r !== 'ink') || inputUnits().length > 0;
+    if (isAdmin()) return r.indexOf('in:') !== 0 || inputUnitsB(r.slice(3)).length > 0;
     if (r === 'akun' || r === 'pengaturan') return false;
-    if (r === 'in' || r === 'ink') return inputUnits().length > 0;
+    if (r.indexOf('in:') === 0) return inputUnitsB(r.slice(3)).length > 0;
+    if (r.indexOf('db:') === 0) return !!bidOf(r.slice(3)) && menuOk('Layanan', 'L');
+    if (r.indexOf('lp:') === 0) return !!bidOf(r.slice(3)) && (menuOk('Layanan', 'L') || menuOk('RekamMedis', 'L'));
+    if (r === 'rhdb') return menuOk('RekamHarian', 'L');
     if (r === 'folder') return menuOk('Layanan', 'L');
     if (r === 'rm-rekap' || r === 'rm-db') return menuOk('RekamMedis', 'L');
     if (r === 'rh') return menuOk('RekamHarian', 'L');
-    if (r === 'lap') return menuOk('RekamHarian', 'L') || menuOk('Layanan', 'L') || menuOk('RekamMedis', 'L');
+    if (r === 'lap') return menuOk('RekamHarian', 'L');
     if (r.indexOf('m:') === 0 && UNIT_LV[r.slice(2)] !== undefined) return menuOk('Unit', 'L');
     if (r.indexOf('m:') === 0) return MASTER_TABLES.indexOf(r.slice(2)) > -1 && menuOk(r.slice(2), 'L');
     return false;
   }
   function defaultRoute() {
-    return ['dashboard'].concat(['in', 'folder', 'rm-rekap', 'rm-db'], MASTER_TABLES.map(t => 'm:' + t)).filter(routeAllowed)[0] || 'none';
+    return ['dashboard'].concat(BID.map(b => 'in:' + b.k), ['folder', 'rh', 'rm-rekap'], MASTER_TABLES.map(t => 'm:' + t)).filter(routeAllowed)[0] || 'none';
   }
   function go(route) {
     if (!routeAllowed(route)) route = defaultRoute();
@@ -1069,13 +1090,15 @@
   function routeInfo(r) {
     if (r === 'none') return ['SIMPATIK', 'Belum ada menu yang diaktifkan'];
     if (r === 'dashboard') return ['Dashboard', 'Ringkasan layanan pasien (jumlah saja, tanpa identitas)'];
-    if (r === 'in') return ['Input Pelayanan', 'Catat jumlah pelayanan per pemeriksaan dan petugas'];
-    if (r === 'ink') return ['Input Kunjungan', 'Catat jumlah kunjungan per tanggal dan unit'];
-    if (r === 'folder') return ['Data Layanan', 'Telusuri data layanan per folder: modul, kategori, dan jenis pelayanan'];
+    if (r.indexOf('in:') === 0) { const b = bidOf(r.slice(3)) || BID[0]; return ['Input ' + b.judul, b.kind === 'K' ? 'Catat jumlah kunjungan per jaminan, laki-laki dan perempuan' : 'Catat jumlah pelayanan ' + b.judul.toLowerCase() + ' per pemeriksaan dan petugas']; }
+    if (r.indexOf('db:') === 0) { const b = bidOf(r.slice(3)) || BID[0]; return ['Database ' + b.judul, 'Seluruh data ' + b.judul.toLowerCase() + ' (hanya jumlah, tanpa identitas pasien)']; }
+    if (r.indexOf('lp:') === 0) { const b = bidOf(r.slice(3)) || BID[0]; return ['Laporan ' + b.judul, 'Teks laporan ' + b.judul.toLowerCase() + ' siap disalin ke WhatsApp']; }
+    if (r === 'folder') return ['Pengorganisasian', 'Telusuri data per folder N.02 Manajemen Pelayanan Medis dan N.03 Manajemen Penunjang Medis'];
     if (r === 'rm-rekap') return ['Rekap Layanan', 'Rekam Medis — rekap jumlah layanan menurut periode dan kelompok'];
     if (r === 'rm-db') return ['Database Layanan', 'Rekam Medis — seluruh catatan layanan (hanya jumlah)'];
-    if (r === 'rh') return ['Rekam Harian', 'Rekam Medis — jumlah pasien harian untuk laporan pendaftaran'];
-    if (r === 'lap') return ['Laporan Harian', 'Teks laporan harian siap disalin ke WhatsApp'];
+    if (r === 'rh') return ['Input Rekam Medis', 'Jumlah pasien harian untuk laporan Pendaftaran dan Rekam Medis'];
+    if (r === 'rhdb') return ['Database Rekam Medis', 'Seluruh data Rekam Medis harian (hanya jumlah)'];
+    if (r === 'lap') return ['Laporan Rekam Medis', 'Teks laporan Pendaftaran dan Rekam Medis siap disalin ke WhatsApp'];
     if (r === 'akun') return ['Manajemen Akun', 'Kelola pengguna, role, Atur Akses, dan lihat log aktivitas'];
     if (r === 'pengaturan') return ['Pengaturan Cetak', 'Kop surat, kota, dan penandatangan bawaan'];
     const t = r.slice(2), d = DEFS[t] || DEFS.Unit;
@@ -1084,19 +1107,22 @@
   function renderView() {
     const r = state.route, info = routeInfo(r);
     if (r === 'folder') initFolderOpen();
+    if (r.indexOf('in:') === 0 && !routeAllowed(r)) { go(defaultRoute()); return; }
     $('#tTitle').textContent = info[0];
     $('#tSub').textContent = info[1];
     $('#nav').innerHTML = navHtml();
     if (r === 'dashboard') renderDashboard();
     else if (r === 'akun') renderAkun();
     else if (r === 'pengaturan') renderPengaturan();
-    else if (r === 'in') renderInput('P');
-    else if (r === 'ink') renderInput('K');
+    else if (r.indexOf('in:') === 0) renderInput(r.slice(3));
+    else if (r.indexOf('db:') === 0) renderLayananPage(r);
+    else if (r.indexOf('lp:') === 0) renderLaporan(r.slice(3));
+    else if (r === 'rhdb') renderRhDb();
     else if (r === 'folder') renderLayananPage('folder');
     else if (r === 'rm-db') renderLayananPage('rmdb');
     else if (r === 'rm-rekap') renderRekap();
     else if (r === 'rh') renderRekamHarian();
-    else if (r === 'lap') renderLaporan();
+    else if (r === 'lap') renderLaporan('rm');
     else if (r.indexOf('m:') === 0) renderMaster(UNIT_LV[r.slice(2)] !== undefined ? 'Unit' : r.slice(2), UNIT_LV[r.slice(2)]);
     else if (r === 'none') $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Belum ada menu yang diaktifkan untuk akun Anda. Hubungi Admin untuk mengatur Atur Akses.</div></div>';
     else go('dashboard');
@@ -1122,15 +1148,15 @@
     $('#view').innerHTML =
       (isLimited() && !menuOk('Layanan', 'L') && !menuOk('RekamMedis', 'L') ? '<div class="panel"><div class="panel-body"><div class="muted">Akun Anda belum diberi akses ke data layanan. Hubungi Admin untuk mengatur Atur Akses.</div></div></div>' : '') +
       '<div class="kpi-grid">' +
-      kpi('', 'folder', 'Hari ini', total(hari), hari.length + ' baris layanan') +
+      kpi('', firstRoute('db:'), 'Hari ini', total(hari), hari.length + ' baris layanan') +
       kpi('g', 'rm-rekap', '7 hari terakhir', total(minggu), minggu.length + ' baris layanan') +
       kpi('a', 'rm-rekap', 'Bulan ini', total(bulan), BULAN[new Date().getMonth()] + ' ' + new Date().getFullYear()) +
       kpi('', 'm:Unit', 'Unit menerima input', D.unit.filter(unitBolehInput).length, 'dari ' + D.unit.length + ' unit') +
-      kpi('r', 'rm-db', 'Baris data dimuat', rows.length, 'sejak ' + fmtShort(D.layananDari || '')) + '</div>' +
+      kpi('r', firstRoute('db:'), 'Baris data dimuat', rows.length, 'sejak ' + fmtShort(D.layananDari || '')) + '</div>' +
       '<div class="two-col">' + top('Per modul', sumBy(bulan, r => unitRoot(r.kode_unit)), lbl.unit) + top('Jaminan', sumBy(bulan, r => r.jaminan), lbl.jaminan) + '</div>' +
       '<div class="two-col">' + top('Pemeriksaan terbanyak', sumBy(bulan, r => r.kode_periksa), lbl.periksa) + top('Unit terbanyak', sumBy(bulan, r => r.kode_unit), lbl.unit) + '</div>' +
       '<div class="two-col">' + top('Perujuk', sumBy(bulan, r => r.perujuk), lbl.perujuk) + top('Petugas', sumBy(bulan, r => r.kode_petugas), lbl.petugas) + '</div>' +
-      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" data-go="in">+ Input Pelayanan</button> <button class="btn btn-outline btn-sm" data-go="ink">+ Input Kunjungan</button>' : '') + '</div><div class="panel-body"><div class="table-responsive">' +
+      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + BID.filter(b => routeAllowed('in:' + b.k)).map((b, i) => '<button class="btn ' + (i ? 'btn-outline' : 'btn-primary') + ' btn-sm" data-go="in:' + b.k + '">+ Input ' + b.judul + '</button>').join(' ') + '</div><div class="panel-body"><div class="table-responsive">' +
       '<table class="t tidy"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Pemeriksaan</th><th>Jaminan</th><th class="num">Jumlah</th></tr></thead><tbody>' +
       (last.length ? last.map(r => '<tr><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td></tr>').join('') : '<tr><td colspan="5" class="empty">Belum ada data layanan.</td></tr>') +
       '</tbody></table></div></div></div>';
@@ -1162,7 +1188,7 @@
     return '<tr class="ly-row">' +
       (kind === 'P' ? '<td>' + sel('ly-p', periksaOpts(unit), it.kode_periksa, '— Pemeriksaan —', 'Pemeriksaan') + '</td>' : '') +
       '<td>' + sel('ly-j', jaminanOpts(), it.jaminan, '— Jaminan —', 'Jaminan') + '</td>' +
-      (kind === 'P' ? '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, '— Petugas —', 'Petugas') + '</td>' : '') +
+      '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, kind === 'P' ? '— Petugas —' : '— Tanpa petugas —', 'Petugas') + '</td>' +
       nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) +
       '<td class="num"><strong class="ly-t">0</strong></td>' +
       '<td class="ly-rujuk">' + rujukHtml(it.perujuk) + '</td>' +
@@ -1182,10 +1208,10 @@
         return '<option value="' + esc(x.u.kode_unit) + '"' + (x.u.kode_unit === cur ? ' selected' : '') + '>' + esc(x.u.kode_unit + SEP + x.u.nama_unit + par) + '</option>';
       }).join('') + '</optgroup>').join('');
   }
-  function renderInput(kind) {
-    kind = kind === 'K' ? 'K' : 'P';
-    const judul = kind === 'K' ? 'Input Kunjungan' : 'Input Pelayanan';
-    const us = inputUnits();
+  function renderInput(bk) {
+    const bd = bidOf(bk) || BID[0], kind = bd.kind;
+    const judul = 'Input ' + bd.judul;
+    const us = inputUnitsB(bd.k);
     if (!us.length) { $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Akun Anda belum memiliki hak Tambah pada unit pelayanan mana pun. Hubungi Admin (Atur Akses).</div></div>'; return; }
     const d = state.draft || {}; state.draft = null;
     const dh = d.head || {};
@@ -1194,17 +1220,17 @@
     const items = d.rows && d.rows.length ? d.rows : [{}];
     const P = kind === 'P';
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>➕ ' + judul + '</h4><small class="muted">' + (P ? 'Jumlah pasien per pemeriksaan dan petugas, dipisah laki-laki dan perempuan. Bukan identitas pasien.' : 'Jumlah kunjungan per jaminan, dipisah laki-laki dan perempuan (tanpa pemeriksaan dan petugas). Bukan identitas pasien.') + '</small></div><div class="panel-body">' +
-      '<form id="frmLy" data-kind="' + kind + '" novalidate><div class="form-grid">' +
+      '<div class="panel"><div class="panel-head"><h4>➕ ' + judul + '</h4><small class="muted">' + (P ? 'Jumlah pasien ' + bd.judul.toLowerCase() + ' per pemeriksaan dan petugas, dipisah laki-laki dan perempuan. Bukan identitas pasien.' : 'Jumlah kunjungan per jaminan, dipisah laki-laki dan perempuan; petugas boleh dikosongkan. Bukan identitas pasien.') + '</small></div><div class="panel-body">' +
+      '<form id="frmLy" data-kind="' + kind + '" data-bid="' + bd.k + '" novalidate><div class="form-grid">' +
       '<div class="fg"><label for="ly_tgl">Tanggal *</label><input id="ly_tgl" type="date" class="form-control" max="' + today() + '" value="' + esc(dh.tanggal || today()) + '" required></div>' +
       '<div class="fg"><label for="ly_unit">Unit Pelayanan *</label><select id="ly_unit" class="form-control" required' + (us.length === 1 ? ' disabled' : '') + '>' + unitSelectHtml(us, unit) + '</select><small class="muted">' + (us.length === 1 ? 'Unit dikunci sesuai hak input akun Anda.' : 'Hanya unit yang diizinkan untuk akun Anda (' + us.length + ' unit).') + '</small></div>' +
       '</div>' +
-      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris ' + (P ? 'Pelayanan' : 'Kunjungan') + '</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi ' + (P ? 'pemeriksaan, jaminan, petugas, dan rujukan' : 'jaminan dan rujukan') + ' pada tanggal tersebut.</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:' + (P ? 1020 : 760) + 'px"><thead><tr>' + (P ? '<th>Pemeriksaan *</th>' : '') + '<th>Jaminan *</th>' + (P ? '<th>Petugas *</th>' : '') + '<th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
+      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris ' + (P ? 'Pelayanan' : 'Kunjungan') + '</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi ' + (P ? 'pemeriksaan, jaminan, petugas, dan rujukan' : 'jaminan, petugas (bila ada), dan rujukan') + ' pada tanggal tersebut.</small></div>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:' + (P ? 1020 : 900) + 'px"><thead><tr>' + (P ? '<th>Pemeriksaan *</th>' : '') + '<th>Jaminan *</th>' + '<th>Petugas' + (P ? ' *' : '') + '</th>' + '<th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
       items.map(it => lyRowHtml(unit, it, kind)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">0</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
-    wireInput(kind);
+    wireInput(kind, bd.k);
   }
   function lyTotals() {
     const rows = $$('#lyRows .ly-row');
@@ -1213,7 +1239,7 @@
     rows.forEach(tr => { const n = num($('.ly-l', tr).value) + num($('.ly-pr', tr).value); $('.ly-t', tr).textContent = fmtNum(n); tot += n; });
     $('#lyTotal').textContent = fmtNum(tot);
   }
-  function wireInput(kind) {
+  function wireInput(kind, bk) {
     const form = $('#frmLy'), P = kind === 'P';
     lyTotals();
     form.addEventListener('input', e => { if (e.target.classList.contains('ly-l') || e.target.classList.contains('ly-pr')) lyTotals(); });
@@ -1244,7 +1270,7 @@
       for (let i = 0; i < trs.length; i++) {
         const tr = trs[i];
         const r = { jaminan: $('.ly-j', tr).value, laki: String($('.ly-l', tr).value).trim(), perempuan: String($('.ly-pr', tr).value).trim(), perujuk: '' };
-        if (P) { r.kode_periksa = $('.ly-p', tr).value; r.kode_petugas = $('.ly-g', tr).value; }
+        r.kode_petugas = $('.ly-g', tr).value; if (P) r.kode_periksa = $('.ly-p', tr).value;
         const rv = rujukValue(tr); if (rv.v) r.perujuk = rv.v;
         const miss = [];
         if (P && !r.kode_periksa) miss.push('Pemeriksaan'); if (!r.jaminan) miss.push('Jaminan'); if (P && !r.kode_petugas) miss.push('Petugas');
@@ -1262,7 +1288,7 @@
       qBatchJob(head, rows);
       toast('Dikirim ke antrean simpan');
       state.draft = { head: { tanggal: head.tanggal, kode_unit: head.kode_unit }, rows: [] };   // siap input berikutnya (tanggal & unit tetap)
-      renderInput(kind);
+      renderInput(bk);
     });
   }
   function lyAct(a, b) {
@@ -1276,14 +1302,15 @@
       const tb = $('#lyRows'), tr = b.closest('.ly-row');
       if (tb.children.length <= 1) { tr.querySelectorAll('select').forEach(s => { s.value = ''; }); tr.querySelectorAll('input[type=number]').forEach(n => { n.value = ''; }); $('.ly-rj', tr).value = 'Tidak'; $('.ly-rjx', tr).hidden = true; } else tr.remove();
       lyTotals();
-    } else if (a === 'ly-reset') { state.draft = null; renderInput(kind); }
+    } else if (a === 'ly-reset') { state.draft = null; renderInput($('#frmLy').dataset.bid); }
   }
 
   /* ====================== DATA LAYANAN (folder) & DATABASE LAYANAN (Rekam Medis) ====================== */
   const LF = {};   // state filter per tampilan
   const JENIS_OPTS = [{ v: 'P', l: 'Pelayanan' }, { v: 'K', l: 'Kunjungan' }];
   const jenisBadge = r => badge(jenisLbl(jenisOf(r)), jenisOf(r) === 'K' ? 'amber' : 'green');
-  const lfState = kind => LF[kind] || (LF[kind] = { from: monthStart(), to: today(), unit: '', periksa: '', jaminan: '', petugas: '', perujuk: '', jenis: '', q: '', page: 1 });
+  const lfState = kind => LF[kind] || (LF[kind] = { from: monthStart(), to: today(), unit: '', periksa: '', jaminan: '', petugas: '', perujuk: '', jenis: '', q: '', page: 1, mod: kind.indexOf('db:') === 0 ? ((bidOf(kind.slice(3)) || {}).mod || '') : '' });
+  const isDb = kind => kind.indexOf('db:') === 0;
   const lyMenu = kind => kind === 'rmdb' ? 'RekamMedis' : 'Layanan';
   const canEditRow = r => !r._pend && layOk(r.kode_unit, 'E');
   const canDelRow = r => !r._pend && layOk(r.kode_unit, 'D');
@@ -1305,6 +1332,8 @@
     let rows = D.layanan.filter(r => {
       if (r._del && !(opt && opt.withDel)) return false;
       if (scope && !scope[r.kode_unit]) return false;
+      if (S.mod && rootOfUnit(r.kode_unit) !== S.mod) return false;
+      if (kind === 'folder' && !inPeng(r.kode_unit)) return false;
       if (S.from && r.tanggal < S.from) return false;
       if (S.to && r.tanggal > S.to) return false;
       if (S.periksa && r.kode_periksa !== S.periksa) return false;
@@ -1327,13 +1356,13 @@
     const vis = visibleUnits();
     const opt = (list, kf, nf) => list.map(x => ({ v: x[kf], l: x[nf] }));
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>🗃️ Database Layanan</h4><div class="btn-row">' +
+      '<div class="panel"><div class="panel-head"><h4>🗃️ ' + (isDb(kind) ? 'Database ' + bidOf(kind.slice(3)).judul : 'Database Layanan') + '</h4><div class="btn-row">' +
       (menuOk(menu, 'C') ? '<button class="btn btn-outline btn-sm" data-act="ly-csv" data-k="' + kind + '">⬇️ CSV</button><button class="btn btn-outline btn-sm" data-act="ly-print" data-k="' + kind + '">🖨️ Cetak Daftar</button>' : '') +
       '</div></div><div class="panel-body">' +
       '<div class="filters" id="lyFilters">' +
       '<div class="fg"><label for="lf_from">Dari Tanggal</label><input type="date" id="lf_from" class="form-control" data-lf="from" value="' + esc(S.from) + '"></div>' +
       '<div class="fg"><label for="lf_to">Sampai Tanggal</label><input type="date" id="lf_to" class="form-control" data-lf="to" value="' + esc(S.to) + '"></div>' +
-      (fltSel('lf_unit', 'Unit', indentOpts(unitList().filter(x => vis[x.u.kode_unit]), 'kode_unit', 'nama_unit'), S.unit, 'Semua unit')) +
+      (fltSel('lf_unit', 'Unit', indentOpts(unitList().filter(x => vis[x.u.kode_unit] && (!S.mod || rootOfUnit(x.u.kode_unit) === S.mod)), 'kode_unit', 'nama_unit'), S.unit, 'Semua unit')) +
       fltSel('lf_periksa', 'Pemeriksaan', D.pemeriksaan.slice().sort((a, b) => natCmp(a.kode_periksa, b.kode_periksa)).map(p => ({ v: p.kode_periksa, l: p.nama_periksa })), S.periksa, 'Semua') +
       fltSel('lf_jaminan', 'Jaminan', jaminanOpts(), S.jaminan, 'Semua') +
       fltSel('lf_petugas', 'Petugas', petugasOpts(), S.petugas, 'Semua') +
@@ -1364,7 +1393,7 @@
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     if (S.page > pages) S.page = pages;
     const view = rows.slice((S.page - 1) * PAGE, S.page * PAGE);
-    const showAct = folder && (menuOk('Layanan', 'E') || menuOk('Layanan', 'D'));
+    const showAct = (folder || isDb(kind)) && (menuOk('Layanan', 'E') || menuOk('Layanan', 'D'));
     box.innerHTML =
       '<div class="muted" style="margin-bottom:8px">' + fmtNum(live.length) + ' baris · total <strong>' + fmtNum(total(live)) + '</strong> pasien' + (S.from && state.layFrom && S.from < D.layananDari ? ' · periode lama dimuat sesuai kebutuhan' : '') + '</div>' +
       '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Jenis</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
@@ -1388,8 +1417,8 @@
       node(r.kode_unit).rows.push(r);
       ch.forEach(c => { const nd = node(c); nd.all++; if (!r._del) { nd.n++; nd.tot += num(r.jumlah); } });
     });
-    const sc = S.unit, scRoot = sc ? unitRoot(sc) : '';
-    const roots = unitList().filter(x => x.depth === 0 && vis[x.u.kode_unit] && (!scRoot || x.u.kode_unit === scRoot)).map(x => x.u.kode_unit);
+    const sc = S.unit;
+    const roots = PENG.filter(c => vis[c] && by(D.unit, 'kode_unit', c) && (!sc || descendants(sc)[c] || descendants(c)[sc]));
     roots.forEach(c => node(c));
     Object.keys(byU).forEach(c => { const p = byU[c].u.kode_induk; if (p && byU[p]) byU[p].kids.push(c); });
     Object.keys(byU).forEach(c => byU[c].kids.sort(natCmp));
@@ -1426,11 +1455,12 @@
   }
   function renderFolderPage() {
     const S = lfState('folder'), vis = visibleUnits();
-    const unitOpts = indentOpts(unitList().filter(x => vis[x.u.kode_unit]), 'kode_unit', 'nama_unit');
+    const unitOpts = indentOpts(unitList().filter(x => vis[x.u.kode_unit] && inPeng(x.u.kode_unit)), 'kode_unit', 'nama_unit');
     const canIn = !!S.unit && unitBolehInput(by(D.unit, 'kode_unit', S.unit)) && layOk(S.unit, 'I');
+    const inR = S.unit ? 'in:' + bidKeyOfUnit(S.unit) : firstRoute('in:');
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>📂 Data Layanan</h4><div class="btn-row">' +
-      (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" ' + (canIn ? 'data-act="ly-input" data-k="' + esc(S.unit) + '"' : 'data-go="in"') + '>+ Input Baru</button>' : '') +
+      '<div class="panel"><div class="panel-head"><h4>📂 Pengorganisasian</h4><div class="btn-row">' +
+      (inR && routeAllowed(inR) ? '<button class="btn btn-primary btn-sm" ' + (canIn ? 'data-act="ly-input" data-k="' + esc(S.unit) + '"' : 'data-go="' + inR + '"') + '>+ Input Baru</button>' : '') +
       (menuOk('Layanan', 'C') ? '<button class="btn btn-outline btn-sm" data-act="ly-print" data-k="folder">🖨️ Cetak Daftar</button><button class="btn btn-outline btn-sm" data-act="ly-csv" data-k="folder">⬇️ Ekspor CSV</button>' : '') +
       '</div></div><div class="panel-body">' +
       '<div class="filters" id="lyFilters">' +
@@ -1465,7 +1495,7 @@
   function renderFolderBody() {
     const box = $('#lyBody'); if (!box) return;
     const m = folderModel(), showAct = menuOk('Layanan', 'E') || menuOk('Layanan', 'D'), cols = showAct ? 10 : 9;
-    const shown = m.roots.reduce((s, c) => s + m.byU[c].n, 0), tot = m.roots.reduce((s, c) => s + m.byU[c].tot, 0), all = D.layanan.filter(r => !r._del).length;
+    const shown = m.roots.reduce((s, c) => s + m.byU[c].n, 0), tot = m.roots.reduce((s, c) => s + m.byU[c].tot, 0), all = D.layanan.filter(r => !r._del && inPeng(r.kode_unit)).length;
     const dataRow = (r, depth) => '<tr' + trCls('', r) + '><td class="dt" style="padding-left:' + (34 + depth * 22) + 'px">' + esc(fmtShort(r.tanggal)) + '</td><td>' + jenisBadge(r) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
       (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' +
         (canEditRow(r) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="Layanan" data-k="' + esc(r.id) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
@@ -1582,7 +1612,7 @@
       return p.join('; ');
     };
     openPrintDlg({
-      scope: menu, orient: 'landscape', title: kind === 'folder' ? 'DAFTAR DATA LAYANAN' : 'DATABASE LAYANAN',
+      scope: menu, orient: 'landscape', title: kind === 'folder' ? 'DAFTAR PENGORGANISASIAN' : isDb(kind) ? 'DATABASE ' + bidOf(kind.slice(3)).judul.toUpperCase() : 'DATABASE LAYANAN',
       ket: () => 'daftar layanan (' + scopeText() + ')',
       build: (info, o) => {
         const all = filteredLayanan(kind).filter(r => !r._pend), rows = permitRows(all, info).slice(0, 5000);
@@ -1870,7 +1900,7 @@
     const menuTbl = '<table class="t akses-tbl">' + head('m', 'Menu') + '<tbody>' + Object.keys(MENU_FLAGS).map(k => '<tr><td><strong>' + esc(MENU_NAMA[k]) + '</strong></td>' + FLAG_URUT.map(f => box('m', k, f, MENU_FLAGS[k])).join('') + '</tr>').join('') + '</tbody></table>';
     const unitTbl = '<table class="t akses-tbl">' + head('u', 'Unit / Folder') + '<tbody>' + units.map(x => '<tr><td>' + '<span style="padding-left:' + (x.depth * 16) + 'px">' + esc(x.u.kode_unit + SEP + x.u.nama_unit) + '</span></td>' + FLAG_URUT.map(f => box('u', x.u.kode_unit, f, 'LICED')).join('') + '<td class="ck"><button type="button" class="link-sm" data-act="ak-kids" data-k="' + esc(x.u.kode_unit) + '" title="Salin centangan baris ini ke semua sub-unit">↓ salin</button></td></tr>').join('') + '</tbody></table>';
     openModal('Atur Akses — ' + u.username + ' (' + u.nama + ')',
-      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input Kunjungan, Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu (per folder, tidak otomatis ke sub-unit; pakai tombol "↓ salin").</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
+      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input (Kunjungan, Tindakan, dst.), Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu (per folder, tidak otomatis ke sub-unit; pakai tombol "↓ salin").</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
       '<div class="akses-scroll"><details class="ak-sec" open><summary>Menu <span class="ak-cnt" id="akCm">0</span></summary><div class="ak-body">' + menuTbl + '</div></details>' +
       '<details class="ak-sec" open><summary>Unit / Folder <span class="ak-cnt" id="akCu">0</span></summary><div class="ak-body"><div class="ak-tools"><button type="button" class="link-sm" data-act="ak-all" data-v="1">Centang semua</button><button type="button" class="link-sm" data-act="ak-all" data-v="0">Kosongkan semua</button></div>' + unitTbl + '</div></details></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="close-modal">Batal</button><button type="submit" class="btn btn-primary">💾 Simpan Akses</button></div></form>');
@@ -2014,7 +2044,7 @@
     const numIn = (id, label, extra) => '<div class="fg"><label for="' + id + '">' + esc(label) + '</label><input type="number" min="0" step="1" inputmode="numeric" class="form-control rh-n" id="' + id + '" ' + (extra || '') + '></div>';
     const grp = (title, body, chip) => '<div class="rh-grp"><div class="rh-gh"><strong>' + title + '</strong>' + (chip ? '<span id="' + chip + '"></span>' : '') + '</div><div class="rh-grid">' + body + '</div></div>';
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>🧾 Rekam Harian</h4><small class="muted">Jumlah pasien per hari untuk laporan Pendaftaran dan Rekam Medis (tanpa identitas pasien). Satu data per tanggal.</small></div><div class="panel-body">' +
+      '<div class="panel"><div class="panel-head"><h4>🧾 Input Rekam Medis</h4><small class="muted">Jumlah pasien per hari untuk laporan Pendaftaran dan Rekam Medis (tanpa identitas pasien). Satu data per tanggal.</small></div><div class="panel-body">' +
       (canI || canE ?
         '<form id="frmRh" autocomplete="off">' +
         '<div class="rh-top"><div class="fg"><label for="rh_tanggal">Tanggal *</label><input type="date" id="rh_tanggal" class="form-control" max="' + today() + '"></div><div class="rh-mode" id="rhMode"></div></div>' +
@@ -2093,8 +2123,20 @@
     const jmNama = r => { const j = rhJson(r.jaminan); return D.jaminan.filter(x => j[x.kode_jaminan]).map(x => x.nama_jaminan + ' ' + j[x.kode_jaminan]).join(' · ') || '-'; };
     box.innerHTML = '<div class="table-responsive"><table class="t tidy"><thead><tr><th class="dt">Tanggal</th><th class="num">Total</th><th class="num">Lama</th><th class="num">Baru</th><th class="num">L</th><th class="num">P</th><th>Jaminan</th><th>Petugas</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
       (rows.length ? rows.map(r => '<tr' + trCls('', r) + '><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td class="num"><strong>' + fmtNum(rhNum(r.lama) + rhNum(r.baru)) + '</strong></td><td class="num">' + fmtNum(rhNum(r.lama)) + '</td><td class="num">' + fmtNum(rhNum(r.baru)) + '</td><td class="num">' + fmtNum(rhNum(r.laki)) + '</td><td class="num">' + fmtNum(rhNum(r.perempuan)) + '</td><td>' + esc(jmNama(r)) + '</td><td>' + esc(r.petugas ? lbl.petugas(r.petugas) : '-') + '</td>' +
-        (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' + (canE && $('#frmRh') ? '<button class="btn btn-outline btn-sm btn-ic" data-rh="edit" data-k="' + esc(r.tanggal) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') + (canD ? '<button class="btn btn-danger btn-sm btn-ic" data-rh="del" data-k="' + esc(r.tanggal) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
+        (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' + (canE ? '<button class="btn btn-outline btn-sm btn-ic" data-rh="edit" data-k="' + esc(r.tanggal) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') + (canD ? '<button class="btn btn-danger btn-sm btn-ic" data-rh="del" data-k="' + esc(r.tanggal) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
         : '<tr><td colspan="' + (showAct ? 9 : 8) + '" class="empty">Belum ada data Rekam Harian.</td></tr>') + '</tbody></table></div>';
+  }
+
+  // ---- Database Rekam Medis: daftar Rekam Harian; ubah membuka form Input Rekam Medis ----
+  function renderRhDb() {
+    $('#view').innerHTML = '<div class="panel"><div class="panel-head"><h4>🗃️ Database Rekam Medis</h4><small class="muted">Seluruh data Rekam Medis harian (hanya jumlah, tanpa identitas pasien).</small></div><div class="panel-body"><div id="rhList"></div></div></div>';
+    renderRhList();
+    $('#rhList').addEventListener('click', e => {
+      const b = e.target.closest('[data-rh]'); if (!b) return;
+      const k = b.dataset.k;
+      if (b.dataset.rh === 'edit') { const r = rhRec(k); if (r) { state.rhDraft = r; go('rh'); } }
+      else if (b.dataset.rh === 'del') confirmDelete('RekamHarian', k);
+    });
   }
 
   // ---- Laporan Harian: teks siap salin ke WhatsApp ----
@@ -2109,26 +2151,27 @@
       D.domisili.map((d, i) => (i + 1) + '.' + d.nama_domisili + ' : ' + (dom[d.kode_domisili] || 0)),
       ['', 'Petugas :', petugas]).join('\n');
   }
-  function laporanPelayanan(tgl) {
-    const rows = D.layanan.filter(r => r.tanggal === tgl && !r._del && jenisOf(r) === 'P');   // hanya Input Pelayanan; Input Kunjungan tidak dihitung ganda
+  function laporanPelayanan(tgl, bk) {
+    const bd = bidOf(bk) || BID[0];
+    const rows = D.layanan.filter(r => r.tanggal === tgl && !r._del && rootOfUnit(r.kode_unit) === bd.mod);   // seluruh data bidang ini (Input Pelayanan maupun Kunjungan)
     const byU = {}; rows.forEach(r => { (byU[r.kode_unit] = byU[r.kode_unit] || []).push(r); });
-    const sum = a => a.reduce((s, r) => s + num(r.jumlah), 0);
-    const units = D.unit.filter(u => unitBolehInput(u) && (byU[u.kode_unit] || u.kode_unit.indexOf('N.01.') === 0)).sort((a, b) => natCmp(a.kode_unit, b.kode_unit));
-    const out = ['Laporan pelayanan tanggal ' + tglGaris(tgl), ''];
+    const sum = a => a.reduce((s, r) => s + num(r.jumlah), 0), lk = a => a.reduce((s, r) => s + num(r.laki), 0), pr = a => a.reduce((s, r) => s + num(r.perempuan), 0);
+    const units = D.unit.filter(u => unitBolehInput(u) && rootOfUnit(u.kode_unit) === bd.mod && (byU[u.kode_unit] || (bd.mod === 'N' && u.kode_unit.indexOf('N.01.') === 0))).sort((a, b) => natCmp(a.kode_unit, b.kode_unit));
+    const out = ['Laporan ' + bd.judul + ' tanggal ' + tglGaris(tgl), ''];
     units.forEach(u => {
-      const rs = byU[u.kode_unit] || [], n = sum(rs), root = unitRoot(u.kode_unit);
-      out.push((root === 'N' ? '' : lbl.unitNama(root) + ' - ') + u.nama_unit, 'Total Pasien : ' + (n || '-'));
-      if (root === 'N') {   // layanan di modul N: rincian per petugas dan jaminan
-        const pt = {}; rs.forEach(r => { const k = r.kode_petugas; (pt[k] = pt[k] || {})[r.jaminan] = ((pt[k] || {})[r.jaminan] || 0) + num(r.jumlah); });
-        Object.keys(pt).sort().forEach(k => { const nama = (by(D.petugas, 'kode_petugas', k) || {}).nama_petugas || k; Object.keys(pt[k]).forEach(j => out.push(nama + ' (' + lbl.jaminan(j) + ') : ' + pt[k][j])); });
+      const rs = byU[u.kode_unit] || [], n = sum(rs);
+      out.push((bd.mod === 'N' ? '' : bd.judul + ' - ') + u.nama_unit, 'Total Pasien : ' + (n || '-'));
+      if (bd.mod === 'N') {   // modul N: rincian per petugas dan jaminan
+        const pt = {}; rs.forEach(r => { const k = r.kode_petugas || ''; (pt[k] = pt[k] || {})[r.jaminan] = ((pt[k] || {})[r.jaminan] || 0) + num(r.jumlah); });
+        Object.keys(pt).sort().forEach(k => { const nama = k ? ((by(D.petugas, 'kode_petugas', k) || {}).nama_petugas || k) : 'Tanpa petugas'; Object.keys(pt[k]).forEach(j => out.push(nama + ' (' + lbl.jaminan(j) + ') : ' + pt[k][j])); });
       } else {   // modul P, Q, R, S: rincian per pemeriksaan
         const pm = {}; rs.forEach(r => { pm[r.kode_periksa] = (pm[r.kode_periksa] || 0) + num(r.jumlah); });
         Object.keys(pm).sort(natCmp).forEach(k => out.push(lbl.periksa(k) + ' : ' + pm[k]));
       }
       out.push('');
     });
-    const pet = {}; rows.forEach(r => { pet[r.kode_petugas] = 1; });
-    out.push('*Total seluruh pasien : ' + sum(rows) + '*', '', 'Petugas :');
+    const pet = {}; rows.forEach(r => { if (r.kode_petugas) pet[r.kode_petugas] = 1; });
+    out.push('*Total seluruh pasien : ' + sum(rows) + '*', 'Laki-laki : ' + lk(rows), 'Perempuan : ' + pr(rows), '', 'Petugas :');
     Object.keys(pet).sort().forEach(k => out.push((by(D.petugas, 'kode_petugas', k) || {}).nama_petugas || k));
     return out.join('\n');
   }
@@ -2144,14 +2187,16 @@
     ta.remove();
   }
   const LAP = { tanggal: '' };
-  function renderLaporan() {
+  function renderLaporan(sel) {
     if (!LAP.tanggal) LAP.tanggal = today();
-    const showD = menuOk('RekamHarian', 'L'), showP = menuOk('Layanan', 'L') || menuOk('RekamMedis', 'L');
+    LAP.sel = sel || 'rm';
+    const bd = bidOf(LAP.sel);
+    const showD = !bd && menuOk('RekamHarian', 'L'), showP = !!bd && (menuOk('Layanan', 'L') || menuOk('RekamMedis', 'L'));
     const panel = (id, title, note) => '<div class="panel"><div class="panel-head"><h4>' + title + '</h4><div class="btn-row"><button class="btn btn-outline btn-sm" data-lap="reset" data-k="' + id + '">↺ Susun ulang</button><button class="btn btn-primary btn-sm" data-lap="copy" data-k="' + id + '">📋 Salin</button></div></div><div class="panel-body"><div id="' + id + 'Note" class="muted" style="margin-bottom:8px">' + note + '</div><textarea id="' + id + '" class="form-control lap-ta" spellcheck="false"></textarea></div></div>';
     $('#view').innerHTML =
       '<div class="panel"><div class="panel-body"><div class="filters"><div class="fg"><label for="lap_tgl">Tanggal laporan</label><input type="date" id="lap_tgl" class="form-control" max="' + today() + '" value="' + esc(LAP.tanggal) + '"></div></div>' +
       '<div class="muted">Teks disusun dari data yang sudah diinput, lalu bisa disunting dulu sebelum disalin ke WhatsApp.</div></div></div>' +
-      (showD ? panel('lapDaftar', '📝 Laporan Pendaftaran dan Rekam Medis', '') : '') + (showP ? panel('lapLayanan', '📝 Laporan Pelayanan', '') : '') +
+      (showD ? panel('lapDaftar', '📝 Laporan Pendaftaran dan Rekam Medis', '') : '') + (showP ? panel('lapLayanan', '📝 Laporan ' + (bd ? bd.judul : ''), '') : '') +
       (!showD && !showP ? '<div class="panel"><div class="panel-body empty">Akun Anda belum diberi akses ke data laporan.</div></div>' : '');
     const fill = async (id) => {
       const el = $('#' + id); if (!el) return;
@@ -2161,8 +2206,8 @@
         $('#lapDaftarNote').innerHTML = t ? '' : 'Belum ada Rekam Harian untuk tanggal ini.' + (routeAllowed('rh') ? ' <a href="#" data-go="rh">Isi Rekam Harian</a>' : '');
       } else {
         if (LAP.tanggal < (state.layFrom || '')) { el.value = 'Memuat data periode lama…'; try { await ensureRange(LAP.tanggal); } catch (e) { showErr(e); } }
-        const n = D.layanan.filter(r => r.tanggal === LAP.tanggal && !r._del).length;
-        el.value = laporanPelayanan(LAP.tanggal);
+        const n = D.layanan.filter(r => r.tanggal === LAP.tanggal && !r._del && rootOfUnit(r.kode_unit) === (bidOf(LAP.sel) || {}).mod).length;
+        el.value = laporanPelayanan(LAP.tanggal, LAP.sel);
         $('#lapLayananNote').innerHTML = n ? '' : 'Belum ada data layanan pada tanggal ini (semua angka bernilai "-").';
       }
       el.rows = Math.max(8, Math.min(30, el.value.split('\n').length + 1));
@@ -2274,7 +2319,7 @@
       case 'fd-all': fdAll(true); break;
       case 'fd-none': fdAll(false); break;
       case 'fd-more': fold.lim[k] = (fold.lim[k] || FD_STEP) + FD_STEP; renderFolderBody(); break;
-      case 'ly-input': fold.inputUnit = k || ''; go('in'); break;
+      case 'ly-input': fold.inputUnit = k || ''; go('in:' + (bidKeyOfUnit(k) || 'kun')); break;
       case 'ly-add': case 'ly-del': case 'ly-reset': lyAct(a, b); break;
       case 'ly-page': lfState(k).page = +b.dataset.p; renderLayananBody(k); break;
       case 'lf-reset': LF[k] = null; renderLayananPage(k); if (k === 'folder') refreshNav(); break;
