@@ -437,7 +437,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 9, NEED_CODE_REV = 5;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 10, NEED_CODE_REV = 6;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -599,13 +599,14 @@
   // Input Layanan: satu tanggal + satu unit + banyak baris, dikirim sebagai satu pekerjaan
   function qBatchJob(head, rows) {
     const id = newJobId();
-    const tmps = rows.map((r, i) => Object.assign({ id: '~' + id + '_' + i, tanggal: head.tanggal, kode_unit: head.kode_unit, dibuat_oleh: state.me ? state.me.username : '' }, r, { _pend: id, _new: 1 }));
+    const jenis = head.jenis === 'K' ? 'K' : 'P';
+    const tmps = rows.map((r, i) => Object.assign({ id: '~' + id + '_' + i, tanggal: head.tanggal, kode_unit: head.kode_unit, dibuat_oleh: state.me ? state.me.username : '' }, r, { jenis_input: jenis, jumlah: String(num(r.laki) + num(r.perempuan)) }, jenis === 'K' ? { kode_periksa: '', kode_petugas: '' } : {}, { _pend: id, _new: 1 }));
     return qPush({
       id: id, kind: 'create', dk: 'layanan', tbl: 'Layanan', fn: 'saveLayananBatch', args: [head, rows], batch: true,
-      label: 'Input layanan ' + head.kode_unit + ' · ' + fmtShort(head.tanggal) + ' (' + rows.length + ' baris)', tmp: tmps,
+      label: (jenis === 'K' ? 'Input kunjungan ' : 'Input pelayanan ') + head.kode_unit + ' · ' + fmtShort(head.tanggal) + ' (' + rows.length + ' baris)', tmp: tmps,
       apply() { tmps.forEach(t => { if (!D.layanan.some(r => r.id === t.id)) D.layanan.push(t); }); },
       undo() { D.layanan = D.layanan.filter(r => r._pend !== id); },
-      fix() { state.draft = { head: head, rows: rows }; go('in'); }
+      fix() { state.draft = { head: head, rows: rows }; go(jenis === 'K' ? 'ink' : 'in'); }
     });
   }
   function qDelJob(tbl, key) {
@@ -688,7 +689,7 @@
       else if (r === 'rm-db' && $('#lyBody')) renderLayananBody('rmdb');
       else if (r === 'rm-rekap' && $('#rkBody')) renderRekapBody();
       else if (r === 'rh' && $('#rhList')) renderRhList();
-      else if (r.indexOf('m:') === 0 && $('#mTable')) renderMasterBody(r.slice(2));
+      else if (r.indexOf('m:') === 0 && $('#mTable')) renderMasterBody(UNIT_LV[r.slice(2)] !== undefined ? 'Unit' : r.slice(2));
       else if (r === 'dashboard') renderDashboard();
     } catch (e) { /* tampilan akan menyusul pada render berikutnya */ }
   }
@@ -702,7 +703,7 @@
     qRender(); qRefreshView();
     if (a === 'q-fix' && job.fix) {
       // form Perbaiki dibuka di atas daftar, bukan di atas halaman input (id kolom form akan kembar)
-      if (state.route === 'in' && !job.batch) go('folder');
+      if ((state.route === 'in' || state.route === 'ink') && !job.batch) go('folder');
       job.fix();
     }
   }
@@ -718,6 +719,9 @@
     while (c && c.kode_pihak !== KODE_PERUJUK && n++ < 10) { parts.unshift(c.nama_pihak); c = by(D.pihak, 'kode_pihak', c.kode_induk); }
     return parts.join(' › ');
   }
+  const jenisOf = r => r && r.jenis_input === 'K' ? 'K' : 'P';   // K = Input Kunjungan, selain itu Input Pelayanan (data lama)
+  const jenisLbl = v => v === 'K' ? 'Kunjungan' : 'Pelayanan';
+  const lpCell = v => (v === '' || v == null) ? '-' : fmtNum(num(v));
   const lbl = {
     unit: c => { const u = by(D.unit, 'kode_unit', c); return u ? c + SEP + u.nama_unit : (c || '-'); },
     unitNama: c => { const u = by(D.unit, 'kode_unit', c); return u ? u.nama_unit : (c || '-'); },
@@ -781,6 +785,12 @@
     if (p.kode_induk === KODE_PERUJUK) return { ya: true, faskes: v, tenaga: '' };
     return { ya: true, faskes: p.kode_induk, tenaga: v };
   }
+  // Master Modul / Kategori / Jenis = tiga menu atas tabel Pengorganisasian yang sama (tingkat 0, 1, 2)
+  const UNIT_LV = { Modul: 0, Kategori: 1, Jenis: 2 };
+  const UNIT_LV_NAMA = ['Modul', 'Kategori', 'Jenis'];
+  const unitLvOf = rec => rec._lv !== undefined && rec._lv !== '' ? +rec._lv : (rec.kode_unit ? Math.max(0, unitChain(rec.kode_unit).length - 1) : null);
+  const unitIndukOpts = rec => { const lv = unitLvOf(rec); return indentOpts(lv === null ? unitList() : unitList().filter(x => x.depth === lv - 1), 'kode_unit', 'nama_unit'); };
+  const unitKodeHint = rec => { const lv = unitLvOf(rec); return lv === 0 ? 'Contoh: T (huruf modul; tidak dapat diubah setelah disimpan)' : lv === 1 ? 'Contoh: N.04 (kode modul + titik + 2 angka; tidak dapat diubah)' : lv === 2 ? 'Contoh: N.01.010 (kode kategori + titik + 3 angka; tidak dapat diubah)' : 'Contoh: N.01.15 (tanpa spasi; tidak dapat diubah setelah disimpan)'; };
   const unitInputOpts = () => [{ v: '', l: 'Otomatis (Ya bila di bawah modul N / P / Q / R / S)' }, { v: 'Ya', l: 'Ya — boleh input layanan' }, { v: 'Tidak', l: 'Tidak — tidak menerima input' }];
 
   function selectOptionsHtml(opts, cur, ph) {
@@ -794,18 +804,18 @@
     Unit: {
       title: 'Pengorganisasian', icon: '🏥', dk: 'unit', key: 'kode_unit', master: true,
       fields: [
-        { n: 'kode_unit', l: 'Kode Unit *', t: 'text', req: 1, ro: 1, hint: 'Contoh: N.01.15 (tanpa spasi; tidak dapat diubah setelah disimpan)' },
-        { n: 'nama_unit', l: 'Nama Unit *', t: 'text', req: 1 },
-        { n: 'kode_induk', l: 'Unit Induk', t: 'select', opts: () => indentOpts(unitList(), 'kode_unit', 'nama_unit'), ph: '— Tingkat atas —' },
-        { n: 'input_layanan', l: 'Input Kunjungan', t: 'select', opts: unitInputOpts, ph: null, full: 1, hint: 'Menentukan apakah unit ini menerima Input Kunjungan.' }
+        { n: 'kode_unit', l: 'Kode *', t: 'text', req: 1, ro: 1, hint: unitKodeHint },
+        { n: 'nama_unit', l: 'Nama *', t: 'text', req: 1 },
+        { n: 'kode_induk', l: 'Induk', t: 'select', opts: unitIndukOpts, ph: '— Tingkat atas —', show: rec => unitLvOf(rec) !== 0 },
+        { n: 'input_layanan', l: 'Menerima Input', t: 'select', opts: unitInputOpts, ph: null, full: 1, hint: 'Menentukan apakah unit ini menerima Input Pelayanan dan Input Kunjungan.' }
       ],
       cols: [
         { l: 'Kode', cls: 'kd', v: (r, d) => '<strong>' + esc(r.kode_unit) + '</strong>' },
         { l: 'Nama Unit', cls: 'nm', v: (r, d) => '<span style="padding-left:' + ((d || 0) * 16) + 'px">' + esc(r.nama_unit) + '</span>' },
         { l: 'Unit Induk', v: r => esc(r.kode_induk || '-') },
-        { l: 'Input Kunjungan', v: r => unitBolehInput(r) ? badge('Ya', 'green') : badge('Tidak', 'gray') }
+        { l: 'Menerima Input', v: r => unitBolehInput(r) ? badge('Ya', 'green') : badge('Tidak', 'gray') }
       ],
-      csv: r => [r.kode_unit, r.nama_unit, r.kode_induk, unitBolehInput(r) ? 'Ya' : 'Tidak'], csvHead: ['Kode', 'Nama Unit', 'Unit Induk', 'Input Kunjungan'],
+      csv: r => [r.kode_unit, r.nama_unit, r.kode_induk, unitBolehInput(r) ? 'Ya' : 'Tidak'], csvHead: ['Kode', 'Nama Unit', 'Unit Induk', 'Menerima Input'],
       hier: ['kode_unit', 'kode_induk'], search: r => r.kode_unit + ' ' + r.nama_unit
     },
     Pihak: {
@@ -890,10 +900,11 @@
       fields: [
         { n: 'tanggal', l: 'Tanggal *', t: 'date', req: 1 },
         { n: 'kode_unit', l: 'Unit *', t: 'select', req: 1, opts: () => indentOpts(unitList().filter(x => unitBolehInput(x.u) && layOk(x.u.kode_unit, 'E')), 'kode_unit', 'nama_unit') },
-        { n: 'kode_periksa', l: 'Pemeriksaan *', t: 'select', req: 1, opts: rec => periksaOpts(rec.kode_unit), dependsOn: 'kode_unit', ph: '— Pilih Pemeriksaan —' },
+        { n: 'kode_periksa', l: 'Pemeriksaan *', t: 'select', req: 1, opts: rec => periksaOpts(rec.kode_unit), dependsOn: 'kode_unit', ph: '— Pilih Pemeriksaan —', show: rec => jenisOf(rec) !== 'K' },
         { n: 'jaminan', l: 'Jaminan *', t: 'select', req: 1, opts: jaminanOpts },
-        { n: 'kode_petugas', l: 'Petugas *', t: 'select', req: 1, opts: petugasOpts },
-        { n: 'jumlah', l: 'Jumlah *', t: 'number', req: 1 },
+        { n: 'kode_petugas', l: 'Petugas *', t: 'select', req: 1, opts: petugasOpts, show: rec => jenisOf(rec) !== 'K' },
+        { n: 'laki', l: 'Laki-laki *', t: 'number', req: 1, min: 0, hint: 'Jumlah = Laki-laki + Perempuan' },
+        { n: 'perempuan', l: 'Perempuan *', t: 'number', req: 1, min: 0 },
         { n: 'perujuk', l: 'Perujuk *', t: 'select', req: 1, opts: perujukOpts, full: 1 }
       ]
     }
@@ -909,19 +920,19 @@
       const opts = f.opts ? f.opts(rec) : [];
       inp = '<select id="' + id + '" class="form-control"' + (f.req ? ' required' : '') + (ro ? ' disabled' : '') + '>' + (f.ph === null ? opts.map(o => '<option value="' + esc(o.v) + '"' + (String(o.v) === String(v) ? ' selected' : '') + '>' + esc(o.l) + '</option>').join('') : selectOptionsHtml(opts, v, f.ph)) + '</select>';
     } else if (f.t === 'number') {
-      inp = '<input id="' + id + '" type="number" min="1" max="99999" step="1" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + '>';
+      inp = '<input id="' + id + '" type="number" min="' + (f.min === undefined ? 1 : f.min) + '" max="99999" step="1" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + '>';
     } else if (f.t === 'date') {
       inp = '<input id="' + id + '" type="date" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + (f.n === 'tanggal' ? ' max="' + today() + '"' : '') + '>';
     } else {
       inp = '<input id="' + id + '" class="form-control" value="' + esc(v) + '"' + (f.req ? ' required' : '') + (ro ? ' readonly' : '') + ' autocomplete="off">';
     }
-    return '<div class="fg' + (f.full ? ' full' : '') + '"><label for="' + id + '">' + esc(f.l) + '</label>' + inp + (f.hint ? '<small>' + esc(f.hint) + '</small>' : '') + '</div>';
+    return '<div class="fg' + (f.full ? ' full' : '') + '"><label for="' + id + '">' + esc(f.l) + '</label>' + inp + (f.hint ? '<small>' + esc(typeof f.hint === 'function' ? f.hint(rec) : f.hint) + '</small>' : '') + '</div>';
   }
   function formHtml(tbl, rec, mode, cancelBtn) {
     const def = DEFS[tbl];
     const rec2 = Object.assign({}, rec);
     if (tbl === 'Unit' && mode === 'create' && rec2.input_layanan === undefined) rec2.input_layanan = '';
-    return '<form id="frmRec" novalidate><div class="form-grid">' + def.fields.map(f => fieldHtml(f, rec2, mode)).join('') + '</div>' +
+    return '<form id="frmRec" novalidate><div class="form-grid">' + def.fields.filter(f => !f.show || f.show(rec2)).map(f => fieldHtml(f, rec2, mode)).join('') + '</div>' +
       '<div class="form-actions">' + (cancelBtn ? '<button type="button" class="btn btn-outline" data-act="close-modal">Batal</button>' : '') +
       '<button type="submit" class="btn btn-primary">💾 Simpan</button></div></form>';
   }
@@ -941,15 +952,19 @@
       const out = {};
       def.fields.forEach(f => { const el = $('#f_' + f.n); out[f.n] = el ? String(el.value).trim() : ''; });
       if (mode === 'update') out[def.key] = rec[def.key];
-      const miss = def.fields.filter(f => f.req && !out[f.n]).map(f => f.l.replace(' *', ''));
+      const miss = def.fields.filter(f => f.req && $('#f_' + f.n) && !out[f.n]).map(f => f.l.replace(' *', ''));
       if (miss.length) { Swal.fire('Belum lengkap', 'Isi: ' + miss.join(', '), 'warning'); return; }
+      if (tbl === 'Unit' && unitLvOf(rec) > 0 && !out.kode_induk) { Swal.fire('Belum lengkap', 'Pilih Induk (' + UNIT_LV_NAMA[unitLvOf(rec) - 1] + ').', 'warning'); return; }
       if (def.master && mode === 'create') {
         if (!/^[A-Za-z0-9._-]+$/.test(out[def.key])) { Swal.fire('Kode tidak valid', 'Kode hanya boleh huruf, angka, titik, strip, dan underscore (tanpa spasi).', 'warning'); return; }
         if (D[def.dk].some(r => r[def.key] === out[def.key])) { Swal.fire('Kode sudah ada', 'Kode "' + out[def.key] + '" sudah dipakai.', 'warning'); return; }
       }
       if (tbl === 'Layanan') {
-        if (!/^\d+$/.test(out.jumlah) || +out.jumlah < 1 || +out.jumlah > 99999) { Swal.fire('Jumlah tidak valid', 'Jumlah harus bilangan bulat 1 sampai 99999.', 'warning'); return; }
-        const k = r => [r.tanggal, r.kode_unit, r.kode_periksa, r.jaminan, r.kode_petugas, r.perujuk].join('|');
+        out.jenis_input = rec.jenis_input || '';
+        if (!/^\d+$/.test(out.laki) || !/^\d+$/.test(out.perempuan) || +out.laki > 99999 || +out.perempuan > 99999) { Swal.fire('Jumlah tidak valid', 'Laki-laki dan Perempuan harus bilangan bulat 0 sampai 99999.', 'warning'); return; }
+        out.jumlah = String(+out.laki + +out.perempuan);
+        if (+out.jumlah < 1) { Swal.fire('Jumlah tidak valid', 'Jumlah (Laki-laki + Perempuan) minimal 1.', 'warning'); return; }
+        const k = r => [r.tanggal, r.kode_unit, jenisOf(r), r.kode_periksa, r.jaminan, r.kode_petugas, r.perujuk].join('|');
         const dup = D.layanan.find(r => r.id !== out.id && !r._pend && k(r) === k(out));
         if (dup) { Swal.fire('Data kembar', 'Kombinasi yang sama sudah ada (' + dup.id + '). Ubah jumlahnya di baris itu.', 'warning'); return; }
       }
@@ -966,7 +981,8 @@
   function closeModal() { $('#modal').classList.remove('on', 'rk-wide', 'ak-wide'); $('#mBody').innerHTML = ''; }
   function openForm(tbl, rec, mode) {
     const def = DEFS[tbl];
-    openModal((mode === 'update' ? 'Ubah ' : 'Tambah ') + def.title, formHtml(tbl, rec, mode, true));
+    const lv = tbl === 'Unit' ? unitLvOf(rec) : null;
+    openModal((mode === 'update' ? 'Ubah ' : 'Tambah ') + (lv !== null && lv <= 2 ? UNIT_LV_NAMA[lv] : def.title), formHtml(tbl, rec, mode, true));
     wireForm(tbl, rec, mode, () => { closeModal(); renderView(); });
   }
   function getRec(tbl, key) { const def = DEFS[tbl]; return D[def.dk].find(x => x[def.key] === key); }
@@ -981,7 +997,7 @@
   /* ====================== NAVIGASI ====================== */
   const fold = { open: {}, lim: {}, hl: '', init: false, inputUnit: '' };   // folder Data Layanan yang terbuka: dipakai bersama oleh tabel dan panel navigasi
   const resetFold = () => { fold.open = {}; fold.lim = {}; fold.hl = ''; fold.init = false; fold.inputUnit = ''; };
-  const ICON = { dashboard: '📊', in: '➕', folder: '📂', 'rm-rekap': '📑', 'rm-db': '🗃️', Unit: '🏥', Pemeriksaan: '🩺', Petugas: '🧑‍⚕️', Jaminan: '🛡️', Domisili: '📍', rh: '🧾', lap: '📝', Pihak: '🤝', akun: '👥', pengaturan: '⚙️' };
+  const ICON = { dashboard: '📊', in: '➕', folder: '📂', 'rm-rekap': '📑', 'rm-db': '🗃️', Unit: '🏥', Pemeriksaan: '🩺', Petugas: '🧑‍⚕️', Jaminan: '🛡️', Domisili: '📍', Modul: '🧩', Kategori: '🗂️', Jenis: '🏷️', ink: '🧍', rh: '🧾', lap: '📝', Pihak: '🤝', akun: '👥', pengaturan: '⚙️' };
 
   // Unit yang boleh dilihat akun ini (centang Lihat) beserta induknya, agar pohon folder tetap tersambung
   function visibleUnits() {
@@ -1008,9 +1024,10 @@
     const item = (r, i, t) => '<button class="nav-item' + (state.route === r ? ' active' : '') + '" data-go="' + r + '"><span class="nav-ico">' + i + '</span><span>' + esc(t) + '</span></button>';
     let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard');
     const n = [];
-    if (routeAllowed('in')) n.push(item('in', ICON.in, 'Input Kunjungan'));
+    if (routeAllowed('in')) n.push(item('in', ICON.in, 'Input Pelayanan'));
+    if (routeAllowed('ink')) n.push(item('ink', ICON.ink, 'Input Kunjungan'));
     if (routeAllowed('folder')) n.push(item('folder', ICON.folder, 'Data Layanan') + folderTreeHtml());
-    ['Unit', 'Pemeriksaan', 'Petugas', 'Jaminan'].forEach(t => { if (routeAllowed('m:' + t)) n.push(item('m:' + t, ICON[t], DEFS[t].title)); });
+    ['Unit', 'Modul', 'Kategori', 'Jenis', 'Pemeriksaan', 'Petugas', 'Jaminan'].forEach(t => { if (routeAllowed('m:' + t)) n.push(item('m:' + t, ICON[t], UNIT_LV[t] !== undefined ? t : DEFS[t].title)); });
     if (n.length) h += sec('Layanan: N, P, Q, R, S') + n.join('');
     const u = [];
     if (routeAllowed('rm-rekap')) u.push(item('rm-rekap', ICON['rm-rekap'], 'Rekap Layanan'));
@@ -1028,13 +1045,14 @@
   function routeAllowed(r) {
     if (r === 'none') return false;
     if (r === 'dashboard') return true;
-    if (isAdmin()) return r !== 'in' || inputUnits().length > 0;
+    if (isAdmin()) return (r !== 'in' && r !== 'ink') || inputUnits().length > 0;
     if (r === 'akun' || r === 'pengaturan') return false;
-    if (r === 'in') return inputUnits().length > 0;
+    if (r === 'in' || r === 'ink') return inputUnits().length > 0;
     if (r === 'folder') return menuOk('Layanan', 'L');
     if (r === 'rm-rekap' || r === 'rm-db') return menuOk('RekamMedis', 'L');
     if (r === 'rh') return menuOk('RekamHarian', 'L');
     if (r === 'lap') return menuOk('RekamHarian', 'L') || menuOk('Layanan', 'L') || menuOk('RekamMedis', 'L');
+    if (r.indexOf('m:') === 0 && UNIT_LV[r.slice(2)] !== undefined) return menuOk('Unit', 'L');
     if (r.indexOf('m:') === 0) return MASTER_TABLES.indexOf(r.slice(2)) > -1 && menuOk(r.slice(2), 'L');
     return false;
   }
@@ -1051,7 +1069,8 @@
   function routeInfo(r) {
     if (r === 'none') return ['SIMPATIK', 'Belum ada menu yang diaktifkan'];
     if (r === 'dashboard') return ['Dashboard', 'Ringkasan layanan pasien (jumlah saja, tanpa identitas)'];
-    if (r === 'in') return ['Input Kunjungan', 'Catat jumlah kunjungan per tanggal dan unit'];
+    if (r === 'in') return ['Input Pelayanan', 'Catat jumlah pelayanan per pemeriksaan dan petugas'];
+    if (r === 'ink') return ['Input Kunjungan', 'Catat jumlah kunjungan per tanggal dan unit'];
     if (r === 'folder') return ['Data Layanan', 'Telusuri data layanan per folder: modul, kategori, dan jenis pelayanan'];
     if (r === 'rm-rekap') return ['Rekap Layanan', 'Rekam Medis — rekap jumlah layanan menurut periode dan kelompok'];
     if (r === 'rm-db') return ['Database Layanan', 'Rekam Medis — seluruh catatan layanan (hanya jumlah)'];
@@ -1059,8 +1078,8 @@
     if (r === 'lap') return ['Laporan Harian', 'Teks laporan harian siap disalin ke WhatsApp'];
     if (r === 'akun') return ['Manajemen Akun', 'Kelola pengguna, role, Atur Akses, dan lihat log aktivitas'];
     if (r === 'pengaturan') return ['Pengaturan Cetak', 'Kop surat, kota, dan penandatangan bawaan'];
-    const t = r.slice(2), d = DEFS[t];
-    return [d.title, 'Master — ' + (isAdmin() ? 'Admin dapat menambah, mengubah, dan menghapus' : 'sesuai hak Atur Akses Anda')];
+    const t = r.slice(2), d = DEFS[t] || DEFS.Unit;
+    return [UNIT_LV[t] !== undefined ? 'Master ' + t : d.title, 'Master — ' + (isAdmin() ? 'Admin dapat menambah, mengubah, dan menghapus' : 'sesuai hak Atur Akses Anda')];
   }
   function renderView() {
     const r = state.route, info = routeInfo(r);
@@ -1071,13 +1090,14 @@
     if (r === 'dashboard') renderDashboard();
     else if (r === 'akun') renderAkun();
     else if (r === 'pengaturan') renderPengaturan();
-    else if (r === 'in') renderInput();
+    else if (r === 'in') renderInput('P');
+    else if (r === 'ink') renderInput('K');
     else if (r === 'folder') renderLayananPage('folder');
     else if (r === 'rm-db') renderLayananPage('rmdb');
     else if (r === 'rm-rekap') renderRekap();
     else if (r === 'rh') renderRekamHarian();
     else if (r === 'lap') renderLaporan();
-    else if (r.indexOf('m:') === 0) renderMaster(r.slice(2));
+    else if (r.indexOf('m:') === 0) renderMaster(UNIT_LV[r.slice(2)] !== undefined ? 'Unit' : r.slice(2), UNIT_LV[r.slice(2)]);
     else if (r === 'none') $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Belum ada menu yang diaktifkan untuk akun Anda. Hubungi Admin untuk mengatur Atur Akses.</div></div>';
     else go('dashboard');
     window.scrollTo(0, 0);
@@ -1110,7 +1130,7 @@
       '<div class="two-col">' + top('Per modul', sumBy(bulan, r => unitRoot(r.kode_unit)), lbl.unit) + top('Jaminan', sumBy(bulan, r => r.jaminan), lbl.jaminan) + '</div>' +
       '<div class="two-col">' + top('Pemeriksaan terbanyak', sumBy(bulan, r => r.kode_periksa), lbl.periksa) + top('Unit terbanyak', sumBy(bulan, r => r.kode_unit), lbl.unit) + '</div>' +
       '<div class="two-col">' + top('Perujuk', sumBy(bulan, r => r.perujuk), lbl.perujuk) + top('Petugas', sumBy(bulan, r => r.kode_petugas), lbl.petugas) + '</div>' +
-      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" data-go="in">+ Input Kunjungan</button>' : '') + '</div><div class="panel-body"><div class="table-responsive">' +
+      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" data-go="in">+ Input Pelayanan</button> <button class="btn btn-outline btn-sm" data-go="ink">+ Input Kunjungan</button>' : '') + '</div><div class="panel-body"><div class="table-responsive">' +
       '<table class="t tidy"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Pemeriksaan</th><th>Jaminan</th><th class="num">Jumlah</th></tr></thead><tbody>' +
       (last.length ? last.map(r => '<tr><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td></tr>').join('') : '<tr><td colspan="5" class="empty">Belum ada data layanan.</td></tr>') +
       '</tbody></table></div></div></div>';
@@ -1135,14 +1155,16 @@
     const t = $('.ly-r', tr).value;
     return t ? { v: t } : { err: 'Tenaga di faskes perujuk' };
   }
-  function lyRowHtml(unit, it) {
-    it = it || {};
+  function lyRowHtml(unit, it, kind) {
+    it = it || {}; kind = kind || 'P';
     const sel = (cls, opts, cur, ph, label) => '<select class="form-control ' + cls + '" aria-label="' + label + '">' + selectOptionsHtml(opts, cur, ph) + '</select>';
+    const nin = (cls, label, v) => '<td><input type="number" class="form-control ' + cls + '" min="0" max="99999" step="1" inputmode="numeric" value="' + esc(v == null ? '' : v) + '" aria-label="' + label + '" style="min-width:78px"></td>';
     return '<tr class="ly-row">' +
-      '<td>' + sel('ly-p', periksaOpts(unit), it.kode_periksa, '— Pemeriksaan —', 'Pemeriksaan') + '</td>' +
+      (kind === 'P' ? '<td>' + sel('ly-p', periksaOpts(unit), it.kode_periksa, '— Pemeriksaan —', 'Pemeriksaan') + '</td>' : '') +
       '<td>' + sel('ly-j', jaminanOpts(), it.jaminan, '— Jaminan —', 'Jaminan') + '</td>' +
-      '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, '— Petugas —', 'Petugas') + '</td>' +
-      '<td><input type="number" class="form-control ly-n" min="1" max="99999" step="1" inputmode="numeric" value="' + esc(it.jumlah || '') + '" aria-label="Jumlah" style="min-width:84px"></td>' +
+      (kind === 'P' ? '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, '— Petugas —', 'Petugas') + '</td>' : '') +
+      nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) +
+      '<td class="num"><strong class="ly-t">0</strong></td>' +
       '<td class="ly-rujuk">' + rujukHtml(it.perujuk) + '</td>' +
       '<td class="act"><button type="button" class="btn btn-outline btn-sm btn-ic" data-act="ly-del" title="Hapus baris" aria-label="Hapus baris">✕</button></td></tr>';
   }
@@ -1160,7 +1182,9 @@
         return '<option value="' + esc(x.u.kode_unit) + '"' + (x.u.kode_unit === cur ? ' selected' : '') + '>' + esc(x.u.kode_unit + SEP + x.u.nama_unit + par) + '</option>';
       }).join('') + '</optgroup>').join('');
   }
-  function renderInput() {
+  function renderInput(kind) {
+    kind = kind === 'K' ? 'K' : 'P';
+    const judul = kind === 'K' ? 'Input Kunjungan' : 'Input Pelayanan';
     const us = inputUnits();
     if (!us.length) { $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Akun Anda belum memiliki hak Tambah pada unit pelayanan mana pun. Hubungi Admin (Atur Akses).</div></div>'; return; }
     const d = state.draft || {}; state.draft = null;
@@ -1168,28 +1192,31 @@
     const okU = c => us.some(x => x.u.kode_unit === c);
     const unit = okU(dh.kode_unit) ? dh.kode_unit : (okU(fold.inputUnit) ? fold.inputUnit : us[0].u.kode_unit);
     const items = d.rows && d.rows.length ? d.rows : [{}];
+    const P = kind === 'P';
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>➕ Input Kunjungan</h4><small class="muted">Catat jumlah pasien, bukan identitas pasien.</small></div><div class="panel-body">' +
-      '<form id="frmLy" novalidate><div class="form-grid">' +
-      '<div class="fg"><label for="ly_tgl">Tanggal Layanan *</label><input id="ly_tgl" type="date" class="form-control" max="' + today() + '" value="' + esc(dh.tanggal || today()) + '" required></div>' +
+      '<div class="panel"><div class="panel-head"><h4>➕ ' + judul + '</h4><small class="muted">' + (P ? 'Jumlah pasien per pemeriksaan dan petugas, dipisah laki-laki dan perempuan. Bukan identitas pasien.' : 'Jumlah kunjungan per jaminan, dipisah laki-laki dan perempuan (tanpa pemeriksaan dan petugas). Bukan identitas pasien.') + '</small></div><div class="panel-body">' +
+      '<form id="frmLy" data-kind="' + kind + '" novalidate><div class="form-grid">' +
+      '<div class="fg"><label for="ly_tgl">Tanggal *</label><input id="ly_tgl" type="date" class="form-control" max="' + today() + '" value="' + esc(dh.tanggal || today()) + '" required></div>' +
       '<div class="fg"><label for="ly_unit">Unit Pelayanan *</label><select id="ly_unit" class="form-control" required' + (us.length === 1 ? ' disabled' : '') + '>' + unitSelectHtml(us, unit) + '</select><small class="muted">' + (us.length === 1 ? 'Unit dikunci sesuai hak input akun Anda.' : 'Hanya unit yang diizinkan untuk akun Anda (' + us.length + ' unit).') + '</small></div>' +
       '</div>' +
-      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris Layanan</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi pemeriksaan, jaminan, petugas, dan rujukan pada tanggal tersebut.</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:940px"><thead><tr><th>Pemeriksaan *</th><th>Jaminan *</th><th>Petugas *</th><th class="num">Jumlah *</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
-      items.map(it => lyRowHtml(unit, it)).join('') + '</tbody></table></div>' +
+      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris ' + (P ? 'Pelayanan' : 'Kunjungan') + '</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi ' + (P ? 'pemeriksaan, jaminan, petugas, dan rujukan' : 'jaminan dan rujukan') + ' pada tanggal tersebut.</small></div>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:' + (P ? 1020 : 760) + 'px"><thead><tr>' + (P ? '<th>Pemeriksaan *</th>' : '') + '<th>Jaminan *</th>' + (P ? '<th>Petugas *</th>' : '') + '<th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
+      items.map(it => lyRowHtml(unit, it, kind)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">0</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
-    wireInput();
+    wireInput(kind);
   }
   function lyTotals() {
     const rows = $$('#lyRows .ly-row');
     $('#lyCount').textContent = rows.length;
-    $('#lyTotal').textContent = fmtNum(rows.reduce((s, tr) => s + num($('.ly-n', tr).value), 0));
+    let tot = 0;
+    rows.forEach(tr => { const n = num($('.ly-l', tr).value) + num($('.ly-pr', tr).value); $('.ly-t', tr).textContent = fmtNum(n); tot += n; });
+    $('#lyTotal').textContent = fmtNum(tot);
   }
-  function wireInput() {
-    const form = $('#frmLy');
+  function wireInput(kind) {
+    const form = $('#frmLy'), P = kind === 'P';
     lyTotals();
-    form.addEventListener('input', e => { if (e.target.classList.contains('ly-n')) lyTotals(); });
+    form.addEventListener('input', e => { if (e.target.classList.contains('ly-l') || e.target.classList.contains('ly-pr')) lyTotals(); });
     form.addEventListener('change', e => {
       const t = e.target, tr = t.closest('.ly-row'); if (!tr) return;
       if (t.classList.contains('ly-rj')) {
@@ -1208,49 +1235,55 @@
     });
     form.addEventListener('submit', e => {
       e.preventDefault();
-      const head = { tanggal: $('#ly_tgl').value, kode_unit: $('#ly_unit').value };
+      const head = { tanggal: $('#ly_tgl').value, kode_unit: $('#ly_unit').value, jenis: kind };
       if (!head.tanggal) { Swal.fire('Belum lengkap', 'Tanggal wajib diisi.', 'warning'); return; }
-      if (head.tanggal > today()) { Swal.fire('Tanggal tidak valid', 'Tanggal layanan tidak boleh di masa depan.', 'warning'); return; }
+      if (head.tanggal > today()) { Swal.fire('Tanggal tidak valid', 'Tanggal tidak boleh di masa depan.', 'warning'); return; }
       if (!head.kode_unit) { Swal.fire('Belum lengkap', 'Pilih unit pelayanan.', 'warning'); return; }
       const rows = [], seen = {};
       const trs = $$('#lyRows .ly-row');
       for (let i = 0; i < trs.length; i++) {
         const tr = trs[i];
-        const r = { kode_periksa: $('.ly-p', tr).value, jaminan: $('.ly-j', tr).value, kode_petugas: $('.ly-g', tr).value, jumlah: String($('.ly-n', tr).value).trim(), perujuk: '' };
+        const r = { jaminan: $('.ly-j', tr).value, laki: String($('.ly-l', tr).value).trim(), perempuan: String($('.ly-pr', tr).value).trim(), perujuk: '' };
+        if (P) { r.kode_periksa = $('.ly-p', tr).value; r.kode_petugas = $('.ly-g', tr).value; }
         const rv = rujukValue(tr); if (rv.v) r.perujuk = rv.v;
         const miss = [];
-        if (!r.kode_periksa) miss.push('Pemeriksaan'); if (!r.jaminan) miss.push('Jaminan'); if (!r.kode_petugas) miss.push('Petugas'); if (!r.jumlah) miss.push('Jumlah'); if (rv.err) miss.push(rv.err);
+        if (P && !r.kode_periksa) miss.push('Pemeriksaan'); if (!r.jaminan) miss.push('Jaminan'); if (P && !r.kode_petugas) miss.push('Petugas');
+        if (r.laki === '') miss.push('Laki-laki'); if (r.perempuan === '') miss.push('Perempuan'); if (rv.err) miss.push(rv.err);
         if (miss.length) { Swal.fire('Baris ' + (i + 1) + ' belum lengkap', 'Isi: ' + miss.join(', '), 'warning'); return; }
-        if (!/^\d+$/.test(r.jumlah) || +r.jumlah < 1 || +r.jumlah > 99999) { Swal.fire('Baris ' + (i + 1), 'Jumlah harus bilangan bulat 1 sampai 99999.', 'warning'); return; }
-        const k = [r.kode_periksa, r.jaminan, r.kode_petugas, r.perujuk].join('|');
+        if (!/^\d+$/.test(r.laki) || !/^\d+$/.test(r.perempuan) || +r.laki > 99999 || +r.perempuan > 99999) { Swal.fire('Baris ' + (i + 1), 'Laki-laki dan Perempuan harus bilangan bulat 0 sampai 99999.', 'warning'); return; }
+        if (+r.laki + +r.perempuan < 1) { Swal.fire('Baris ' + (i + 1), 'Jumlah (Laki-laki + Perempuan) minimal 1.', 'warning'); return; }
+        const k = [r.kode_periksa || '', r.jaminan, r.kode_petugas || '', r.perujuk].join('|');
         if (seen[k]) { Swal.fire('Baris ' + (i + 1), 'Kombinasi yang sama sudah ada di baris ' + seen[k] + '. Gabungkan jumlahnya menjadi satu baris.', 'warning'); return; }
         seen[k] = i + 1;
         rows.push(r);
       }
-      const dup = D.layanan.find(x => !x._pend && x.tanggal === head.tanggal && x.kode_unit === head.kode_unit && rows.some(r => r.kode_periksa === x.kode_periksa && r.jaminan === x.jaminan && r.kode_petugas === x.kode_petugas && r.perujuk === x.perujuk));
+      const dup = D.layanan.find(x => !x._pend && x.tanggal === head.tanggal && x.kode_unit === head.kode_unit && jenisOf(x) === kind && rows.some(r => (r.kode_periksa || '') === x.kode_periksa && r.jaminan === x.jaminan && (r.kode_petugas || '') === x.kode_petugas && r.perujuk === x.perujuk));
       if (dup) { Swal.fire('Data kembar', 'Salah satu kombinasi sudah ada pada tanggal ini (' + dup.id + '). Ubah jumlahnya di Data Layanan, jangan input ulang.', 'warning'); return; }
       qBatchJob(head, rows);
       toast('Dikirim ke antrean simpan');
       state.draft = { head: { tanggal: head.tanggal, kode_unit: head.kode_unit }, rows: [] };   // siap input berikutnya (tanggal & unit tetap)
-      renderInput();
+      renderInput(kind);
     });
   }
   function lyAct(a, b) {
+    const kind = ($('#frmLy') || {}).dataset ? $('#frmLy').dataset.kind : 'P';
     if (a === 'ly-add') {
       const tb = $('#lyRows'), unit = $('#ly_unit').value;
       if (tb.children.length >= MAX_BARIS) { Swal.fire('Batas baris', 'Maksimal ' + MAX_BARIS + ' baris sekali simpan.', 'info'); return; }
-      tb.insertAdjacentHTML('beforeend', lyRowHtml(unit, {}));
-      lyTotals(); const s = $('.ly-p', tb.lastElementChild); if (s) s.focus();
+      tb.insertAdjacentHTML('beforeend', lyRowHtml(unit, {}, kind));
+      lyTotals(); const s = $('.ly-p, .ly-j', tb.lastElementChild); if (s) s.focus();
     } else if (a === 'ly-del') {
       const tb = $('#lyRows'), tr = b.closest('.ly-row');
-      if (tb.children.length <= 1) { tr.querySelectorAll('select').forEach(s => { s.value = ''; }); $('.ly-n', tr).value = ''; } else tr.remove();
+      if (tb.children.length <= 1) { tr.querySelectorAll('select').forEach(s => { s.value = ''; }); tr.querySelectorAll('input[type=number]').forEach(n => { n.value = ''; }); $('.ly-rj', tr).value = 'Tidak'; $('.ly-rjx', tr).hidden = true; } else tr.remove();
       lyTotals();
-    } else if (a === 'ly-reset') { state.draft = null; renderInput(); }
+    } else if (a === 'ly-reset') { state.draft = null; renderInput(kind); }
   }
 
   /* ====================== DATA LAYANAN (folder) & DATABASE LAYANAN (Rekam Medis) ====================== */
   const LF = {};   // state filter per tampilan
-  const lfState = kind => LF[kind] || (LF[kind] = { from: monthStart(), to: today(), unit: '', periksa: '', jaminan: '', petugas: '', perujuk: '', q: '', page: 1 });
+  const JENIS_OPTS = [{ v: 'P', l: 'Pelayanan' }, { v: 'K', l: 'Kunjungan' }];
+  const jenisBadge = r => badge(jenisLbl(jenisOf(r)), jenisOf(r) === 'K' ? 'amber' : 'green');
+  const lfState = kind => LF[kind] || (LF[kind] = { from: monthStart(), to: today(), unit: '', periksa: '', jaminan: '', petugas: '', perujuk: '', jenis: '', q: '', page: 1 });
   const lyMenu = kind => kind === 'rmdb' ? 'RekamMedis' : 'Layanan';
   const canEditRow = r => !r._pend && layOk(r.kode_unit, 'E');
   const canDelRow = r => !r._pend && layOk(r.kode_unit, 'D');
@@ -1278,7 +1311,8 @@
       if (S.jaminan && r.jaminan !== S.jaminan) return false;
       if (S.petugas && r.kode_petugas !== S.petugas) return false;
       if (S.perujuk && r.perujuk !== S.perujuk) return false;
-      if (q && (lbl.unit(r.kode_unit) + ' ' + lbl.periksa(r.kode_periksa) + ' ' + lbl.jaminan(r.jaminan) + ' ' + lbl.petugas(r.kode_petugas) + ' ' + lbl.perujuk(r.perujuk) + ' ' + r.id + ' ' + r.tanggal).toLowerCase().indexOf(q) < 0) return false;
+      if (S.jenis && jenisOf(r) !== S.jenis) return false;
+      if (q && (lbl.unit(r.kode_unit) + ' ' + lbl.periksa(r.kode_periksa) + ' ' + lbl.jaminan(r.jaminan) + ' ' + lbl.petugas(r.kode_petugas) + ' ' + lbl.perujuk(r.perujuk) + ' ' + jenisLbl(jenisOf(r)) + ' ' + r.id + ' ' + r.tanggal).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
     rows.sort((a, b) => b.tanggal.localeCompare(a.tanggal) || natCmp(a.kode_unit, b.kode_unit) || natCmp(a.kode_periksa, b.kode_periksa) || String(a.id).localeCompare(String(b.id)));
@@ -1304,6 +1338,7 @@
       fltSel('lf_jaminan', 'Jaminan', jaminanOpts(), S.jaminan, 'Semua') +
       fltSel('lf_petugas', 'Petugas', petugasOpts(), S.petugas, 'Semua') +
       fltSel('lf_perujuk', 'Perujuk', perujukOpts(), S.perujuk, 'Semua') +
+      fltSel('lf_jenis', 'Jenis Input', JENIS_OPTS, S.jenis, 'Semua') +
       '<div class="fg"><label for="lf_q">Cari</label><input id="lf_q" class="form-control" data-lf="q" placeholder="Ketik untuk mencari…" value="' + esc(S.q) + '" autocomplete="off"></div>' +
       '</div><div class="btn-row" style="margin-bottom:10px"><button class="btn btn-outline btn-sm" data-act="lf-reset" data-k="' + kind + '">↺ Atur ulang filter</button></div>' +
       '<div id="lyBody"></div></div></div>';
@@ -1332,12 +1367,12 @@
     const showAct = folder && (menuOk('Layanan', 'E') || menuOk('Layanan', 'D'));
     box.innerHTML =
       '<div class="muted" style="margin-bottom:8px">' + fmtNum(live.length) + ' baris · total <strong>' + fmtNum(total(live)) + '</strong> pasien' + (S.from && state.layFrom && S.from < D.layananDari ? ' · periode lama dimuat sesuai kebutuhan' : '') + '</div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
-      (view.length ? view.map(r => '<tr' + trCls('', r) + '><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Jenis</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
+      (view.length ? view.map(r => '<tr' + trCls('', r) + '><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + jenisBadge(r) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
         (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' +
           (canEditRow(r) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="Layanan" data-k="' + esc(r.id) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
           (canDelRow(r) ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="Layanan" data-k="' + esc(r.id) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
-        : '<tr><td colspan="' + (showAct ? 8 : 7) + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>') +
+        : '<tr><td colspan="' + (showAct ? 11 : 10) + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>') +
       '</tbody></table></div>' +
       '<div class="pager"><span>Halaman ' + S.page + ' dari ' + pages + '</span><div class="btn-row"><button class="btn btn-outline btn-sm" data-act="ly-page" data-k="' + kind + '" data-p="' + (S.page - 1) + '"' + (S.page <= 1 ? ' disabled' : '') + '>‹ Sebelumnya</button><button class="btn btn-outline btn-sm" data-act="ly-page" data-k="' + kind + '" data-p="' + (S.page + 1) + '"' + (S.page >= pages ? ' disabled' : '') + '>Berikutnya ›</button></div></div>';
   }
@@ -1405,6 +1440,7 @@
       fltSel('lf_jaminan', 'Jaminan', jaminanOpts(), S.jaminan, 'Semua') +
       fltSel('lf_petugas', 'Petugas', petugasOpts(), S.petugas, 'Semua') +
       fltSel('lf_perujuk', 'Perujuk', perujukOpts(), S.perujuk, 'Semua') +
+      fltSel('lf_jenis', 'Jenis Input', JENIS_OPTS, S.jenis, 'Semua') +
       '<div class="fg"><label for="lf_from">Tanggal dari</label><input type="date" id="lf_from" class="form-control" data-lf="from" value="' + esc(S.from) + '"></div>' +
       '<div class="fg"><label for="lf_to">Tanggal sampai</label><input type="date" id="lf_to" class="form-control" data-lf="to" value="' + esc(S.to) + '"></div>' +
       '</div><div class="fd-bar"><button class="btn btn-outline btn-sm" data-act="lf-reset" data-k="folder">Reset filter</button>' +
@@ -1428,9 +1464,9 @@
   }
   function renderFolderBody() {
     const box = $('#lyBody'); if (!box) return;
-    const m = folderModel(), showAct = menuOk('Layanan', 'E') || menuOk('Layanan', 'D'), cols = showAct ? 7 : 6;
+    const m = folderModel(), showAct = menuOk('Layanan', 'E') || menuOk('Layanan', 'D'), cols = showAct ? 10 : 9;
     const shown = m.roots.reduce((s, c) => s + m.byU[c].n, 0), tot = m.roots.reduce((s, c) => s + m.byU[c].tot, 0), all = D.layanan.filter(r => !r._del).length;
-    const dataRow = (r, depth) => '<tr' + trCls('', r) + '><td class="dt" style="padding-left:' + (34 + depth * 22) + 'px">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
+    const dataRow = (r, depth) => '<tr' + trCls('', r) + '><td class="dt" style="padding-left:' + (34 + depth * 22) + 'px">' + esc(fmtShort(r.tanggal)) + '</td><td>' + jenisBadge(r) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
       (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' +
         (canEditRow(r) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="Layanan" data-k="' + esc(r.id) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
         (canDelRow(r) ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="Layanan" data-k="' + esc(r.id) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>';
@@ -1446,7 +1482,7 @@
     };
     m.roots.forEach(c => walk(c, 0));
     if (!shown && !m.roots.some(c => m.byU[c].all)) h += '<tr><td colspan="' + cols + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>';
-    box.innerHTML = '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' + h + '</tbody></table></div>';
+    box.innerHTML = '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Jenis</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' + h + '</tbody></table></div>';
     const info = $('#fdInfo');
     if (info) info.textContent = fmtNum(shown) + ' dari ' + fmtNum(all) + ' data · total ' + fmtNum(tot) + ' pasien · klik folder untuk membuka' + (lfState('folder').from && state.layFrom && lfState('folder').from < D.layananDari ? ' · periode lama dimuat sesuai kebutuhan' : '');
   }
@@ -1461,8 +1497,8 @@
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  const lyCsvRow = r => [r.tanggal, lbl.unit(r.kode_unit), lbl.periksa(r.kode_periksa), lbl.jaminan(r.jaminan), lbl.petugas(r.kode_petugas), r.jumlah, lbl.perujuk(r.perujuk)];
-  const LY_HEAD = ['Tanggal', 'Unit', 'Pemeriksaan', 'Jaminan', 'Petugas', 'Jumlah', 'Perujuk'];
+  const lyCsvRow = r => [r.tanggal, lbl.unit(r.kode_unit), jenisLbl(jenisOf(r)), lbl.periksa(r.kode_periksa), lbl.jaminan(r.jaminan), lbl.petugas(r.kode_petugas), r.laki, r.perempuan, r.jumlah, lbl.perujuk(r.perujuk)];
+  const LY_HEAD = ['Tanggal', 'Unit', 'Jenis Input', 'Pemeriksaan', 'Jaminan', 'Petugas', 'Laki-laki', 'Perempuan', 'Jumlah', 'Perujuk'];
   async function lyCsv(kind) {
     if (!menuOk(lyMenu(kind), 'C')) { Swal.fire('Tidak diizinkan', 'Akun Anda tidak memiliki hak Cetak pada menu ini.', 'warning'); return; }
     try {
@@ -1541,6 +1577,7 @@
       if (S.jaminan) p.push('Jaminan ' + lbl.jaminan(S.jaminan));
       if (S.petugas) p.push('Petugas ' + lbl.petugas(S.petugas));
       if (S.perujuk) p.push('Perujuk ' + lbl.perujuk(S.perujuk));
+      if (S.jenis) p.push('Jenis input ' + jenisLbl(S.jenis));
       if (S.q) p.push('Cari "' + S.q + '"');
       return p.join('; ');
     };
@@ -1551,9 +1588,9 @@
         const all = filteredLayanan(kind).filter(r => !r._pend), rows = permitRows(all, info).slice(0, 5000);
         const skip = all.length - permitRows(all, info).length;
         return kopHtml(info.settings, titleHtml(o.title), metaHtml(scopeText() + (skip ? ' (tidak termasuk ' + skip + ' baris pada unit yang tidak boleh Anda cetak)' : ''), o)) +
-          prTable(['No', 'Tanggal', 'Unit', 'Pemeriksaan', 'Jaminan', 'Petugas', 'Jumlah', 'Perujuk'],
-            rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td style="text-align:right">' + fmtNum(num(r.jumlah)) + '</td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td></tr>').concat(
-              ['<tr><td colspan="6" style="text-align:right"><strong>Total</strong></td><td style="text-align:right"><strong>' + fmtNum(total(rows)) + '</strong></td><td></td></tr>']), 'pr-ls') +
+          prTable(['No', 'Tanggal', 'Unit', 'Jenis', 'Pemeriksaan', 'Jaminan', 'Petugas', 'L', 'P', 'Jumlah', 'Perujuk'],
+            rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(jenisLbl(jenisOf(r))) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td style="text-align:right">' + lpCell(r.laki) + '</td><td style="text-align:right">' + lpCell(r.perempuan) + '</td><td style="text-align:right">' + fmtNum(num(r.jumlah)) + '</td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td></tr>').concat(
+              ['<tr><td colspan="9" style="text-align:right"><strong>Total</strong></td><td style="text-align:right"><strong>' + fmtNum(total(rows)) + '</strong></td><td></td></tr>']), 'pr-ls') +
           signsHtml(info.signers, o, info.settings);
       }
     });
@@ -1567,6 +1604,7 @@
     jaminan: { l: 'Jaminan', key: r => r.jaminan, label: lbl.jaminan },
     petugas: { l: 'Petugas', key: r => r.kode_petugas, label: lbl.petugas },
     perujuk: { l: 'Perujuk', key: r => r.perujuk, label: lbl.perujuk },
+    jenis: { l: 'Jenis Input', key: r => jenisOf(r), label: jenisLbl },
     tanggal: { l: 'Tanggal', key: r => r.tanggal, label: fmtShort, sort: (a, b) => a.key.localeCompare(b.key) },
     bulan: { l: 'Bulan', key: r => r.tanggal.slice(0, 7), label: k => BULAN[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4), sort: (a, b) => a.key.localeCompare(b.key) }
   };
@@ -1668,15 +1706,19 @@
     const def = DEFS[t], S = msState(t), q = String(S.q || '').trim().toLowerCase();
     let list;
     if (def.hier) list = hierList(D[def.dk], def.hier[0], def.hier[1]).map(x => ({ r: x.u, d: x.depth }));
+    if (def.hier && S.lv !== undefined) list = list.filter(x => x.d === S.lv).map(x => ({ r: x.r, d: 0 }));   // menu Modul / Kategori / Jenis
     else list = D[def.dk].slice().sort(def.sort || ((a, b) => natCmp(a[def.key], b[def.key]))).map(r => ({ r: r, d: 0 }));
     if (q) list = list.filter(x => def.search(x.r).toLowerCase().indexOf(q) > -1);
     return list;
   }
-  function renderMaster(t) {
+  function renderMaster(t, lv) {
     const def = DEFS[t], S = msState(t);
+    if (S.lv !== lv) S.page = 1;
+    S.lv = lv;   // tingkat Pengorganisasian (0 Modul, 1 Kategori, 2 Jenis); kosong = semua
+    const judul = lv !== undefined ? 'Master ' + UNIT_LV_NAMA[lv] : def.title;
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>' + def.icon + ' ' + esc(def.title) + '</h4><div class="btn-row">' +
-      (mpOk(t, 'I') ? '<button class="btn btn-primary btn-sm" data-act="add" data-t="' + t + '">+ Tambah</button>' : '') +
+      '<div class="panel"><div class="panel-head"><h4>' + def.icon + ' ' + esc(judul) + '</h4><div class="btn-row">' +
+      (mpOk(t, 'I') ? '<button class="btn btn-primary btn-sm" data-act="add" data-t="' + t + '"' + (lv !== undefined ? ' data-lv="' + lv + '"' : '') + '>+ Tambah' + (lv !== undefined ? ' ' + UNIT_LV_NAMA[lv] : '') + '</button>' : '') +
       (mpOk(t, 'C') ? '<button class="btn btn-outline btn-sm" data-act="m-csv" data-t="' + t + '">⬇️ CSV</button><button class="btn btn-outline btn-sm" data-act="m-print" data-t="' + t + '">🖨️ Cetak Daftar</button>' : '') +
       '</div></div><div class="panel-body"><div class="filters"><div class="fg"><label for="ms_q">Cari</label><input id="ms_q" class="form-control" placeholder="Ketik untuk mencari…" value="' + esc(S.q) + '" autocomplete="off"></div></div><div id="mTable"></div></div></div>';
     $('#ms_q').addEventListener('input', e => { S.q = e.target.value; S.page = 1; renderMasterBody(t); });
@@ -2068,7 +2110,7 @@
       ['', 'Petugas :', petugas]).join('\n');
   }
   function laporanPelayanan(tgl) {
-    const rows = D.layanan.filter(r => r.tanggal === tgl && !r._del);
+    const rows = D.layanan.filter(r => r.tanggal === tgl && !r._del && jenisOf(r) === 'P');   // hanya Input Pelayanan; Input Kunjungan tidak dihitung ganda
     const byU = {}; rows.forEach(r => { (byU[r.kode_unit] = byU[r.kode_unit] || []).push(r); });
     const sum = a => a.reduce((s, r) => s + num(r.jumlah), 0);
     const units = D.unit.filter(u => unitBolehInput(u) && (byU[u.kode_unit] || u.kode_unit.indexOf('N.01.') === 0)).sort((a, b) => natCmp(a.kode_unit, b.kode_unit));
@@ -2223,7 +2265,7 @@
         } else doLogout(false);
         break;
       case 'pw': openPassword(); break;
-      case 'add': openForm(t, {}, 'create'); break;
+      case 'add': openForm(t, b.dataset.lv !== undefined ? { _lv: b.dataset.lv } : {}, 'create'); break;
       case 'edit': { const rec = getRec(t, k); if (rec) openForm(t, Object.assign({}, rec), 'update'); break; }
       case 'del': confirmDelete(t, k); break;
       case 'nav-fd': navFd(k); break;
