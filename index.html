@@ -319,7 +319,12 @@
     .fd-caret{display:inline-block;width:14px;font-size:11px;color:var(--muted)}
     .fd-cnt{font-size:12.5px;color:var(--muted);font-weight:400}
     table.t.tidy tr.fd-more td{background:#fffdf5}
-    .nav-sub .nv-c{width:12px;flex:0 0 12px;font-size:10px;text-align:center}
+    .nav-sub .nv-c{width:18px;flex:0 0 18px;font-size:12px;text-align:center}
+    .nav-tree .nav-sub{padding-left:10px}
+    .nav-sub.nv-empty{opacity:.45;cursor:default}
+    .ly-rjx{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+    .ly-rjx[hidden],.ly-rjx select[hidden]{display:none}
+    .ly-rujuk{min-width:200px}
     .nav-sub .nv-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
     /* Rekam Harian & Laporan Harian */
     .rh-top{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
@@ -432,7 +437,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 8, NEED_CODE_REV = 5;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 9, NEED_CODE_REV = 5;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -765,6 +770,17 @@
   const petugasOpts = () => D.petugas.slice().sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas)).map(p => ({ v: p.kode_petugas, l: p.nama_petugas + (p.jabatan ? ' — ' + p.jabatan : '') }));
   const perujukOpts = () => [{ v: PERUJUK_SENDIRI, l: 'Datang sendiri' }].concat(
     D.pihak.filter(p => p.kode_induk && pihakDi(p.kode_pihak, KODE_PERUJUK)).sort((a, b) => natCmp(a.kode_pihak, b.kode_pihak)).map(p => ({ v: p.kode_pihak, l: perujukPath(p) })));
+  // Rujukan bertahap: Faskes Perujuk (anak langsung O.07), lalu tenaga di faskes itu (anak faskes)
+  const faskesOpts = () => D.pihak.filter(p => p.kode_induk === KODE_PERUJUK).sort((a, b) => natCmp(a.kode_pihak, b.kode_pihak)).map(p => ({ v: p.kode_pihak, l: p.nama_pihak }));
+  const tenagaOpts = fk => D.pihak.filter(p => fk && p.kode_induk === fk).sort((a, b) => natCmp(a.kode_pihak, b.kode_pihak)).map(p => ({ v: p.kode_pihak, l: p.nama_pihak }));
+  // Uraikan kode perujuk menjadi {ya, faskes, tenaga}
+  function perujukParts(v) {
+    if (!v || v === PERUJUK_SENDIRI) return { ya: false, faskes: '', tenaga: '' };
+    const p = by(D.pihak, 'kode_pihak', v);
+    if (!p) return { ya: true, faskes: '', tenaga: '' };
+    if (p.kode_induk === KODE_PERUJUK) return { ya: true, faskes: v, tenaga: '' };
+    return { ya: true, faskes: p.kode_induk, tenaga: v };
+  }
   const unitInputOpts = () => [{ v: '', l: 'Otomatis (Ya bila di bawah modul N / P / Q / R / S)' }, { v: 'Ya', l: 'Ya — boleh input layanan' }, { v: 'Tidak', l: 'Tidak — tidak menerima input' }];
 
   function selectOptionsHtml(opts, cur, ph) {
@@ -781,15 +797,15 @@
         { n: 'kode_unit', l: 'Kode Unit *', t: 'text', req: 1, ro: 1, hint: 'Contoh: N.01.15 (tanpa spasi; tidak dapat diubah setelah disimpan)' },
         { n: 'nama_unit', l: 'Nama Unit *', t: 'text', req: 1 },
         { n: 'kode_induk', l: 'Unit Induk', t: 'select', opts: () => indentOpts(unitList(), 'kode_unit', 'nama_unit'), ph: '— Tingkat atas —' },
-        { n: 'input_layanan', l: 'Input Layanan', t: 'select', opts: unitInputOpts, ph: null, full: 1, hint: 'Menentukan apakah unit ini menerima input layanan.' }
+        { n: 'input_layanan', l: 'Input Kunjungan', t: 'select', opts: unitInputOpts, ph: null, full: 1, hint: 'Menentukan apakah unit ini menerima Input Kunjungan.' }
       ],
       cols: [
         { l: 'Kode', cls: 'kd', v: (r, d) => '<strong>' + esc(r.kode_unit) + '</strong>' },
         { l: 'Nama Unit', cls: 'nm', v: (r, d) => '<span style="padding-left:' + ((d || 0) * 16) + 'px">' + esc(r.nama_unit) + '</span>' },
         { l: 'Unit Induk', v: r => esc(r.kode_induk || '-') },
-        { l: 'Input Layanan', v: r => unitBolehInput(r) ? badge('Ya', 'green') : badge('Tidak', 'gray') }
+        { l: 'Input Kunjungan', v: r => unitBolehInput(r) ? badge('Ya', 'green') : badge('Tidak', 'gray') }
       ],
-      csv: r => [r.kode_unit, r.nama_unit, r.kode_induk, unitBolehInput(r) ? 'Ya' : 'Tidak'], csvHead: ['Kode', 'Nama Unit', 'Unit Induk', 'Input Layanan'],
+      csv: r => [r.kode_unit, r.nama_unit, r.kode_induk, unitBolehInput(r) ? 'Ya' : 'Tidak'], csvHead: ['Kode', 'Nama Unit', 'Unit Induk', 'Input Kunjungan'],
       hier: ['kode_unit', 'kode_induk'], search: r => r.kode_unit + ' ' + r.nama_unit
     },
     Pihak: {
@@ -975,16 +991,16 @@
     return set;
   }
   const unitRoot = c => { const ch = unitChain(c); return ch.length ? ch[ch.length - 1] : c; };
-  // Pohon folder di panel navigasi = folder yang tampil di tabel Data Layanan (modul > kategori > jenis). Buka/tutupnya mengikuti tabel, dan sebaliknya.
+  // Panel navigasi Data Layanan (gaya Pengorganisasian): "Semua" lalu kategori tiap modul. Daftar modul tidak ditampilkan; folder modul dibuka dari tabel.
   function folderTreeHtml() {
-    const m = folderModel();
-    let h = '';
-    const walk = (c, depth) => {
-      const nd = m.byU[c], any = nd.all > 0, open = any && !!fold.open[c];
-      h += '<button class="nav-sub' + (depth > 0 ? ' sub2' : '') + (state.route === 'folder' && fold.hl === c ? ' active' : '') + '" data-act="nav-fd" data-k="' + esc(c) + '" style="padding-left:' + (8 + depth * 14) + 'px" title="' + esc(c + SEP + nd.u.nama_unit) + '"><span class="nv-c">' + (any ? (open ? '▾' : '▸') : '·') + '</span><span class="nv-t">' + esc(depth === 0 ? c + SEP + nd.u.nama_unit : c + ' ' + nd.u.nama_unit) + '</span></button>';
-      if (open) nd.kids.forEach(k => walk(k, depth + 1));
-    };
-    m.roots.forEach(c => walk(c, 0));
+    const m = folderModel(), vis = visibleUnits();
+    let h = '<button class="nav-sub' + (state.route === 'folder' && !fold.hl ? ' active' : '') + '" data-act="nav-fd-all"><span class="nv-c">📂</span><span class="nv-t">Semua</span></button>';
+    m.roots.forEach(r => {
+      D.unit.filter(u => u.kode_induk === r && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(u => {
+        const c = u.kode_unit, nd = m.byU[c], any = !!nd && nd.all > 0, open = any && !!fold.open[c];
+        h += '<button class="nav-sub' + (state.route === 'folder' && fold.hl === c ? ' active' : '') + (any ? '' : ' nv-empty') + '"' + (any ? ' data-act="nav-fd" data-k="' + esc(c) + '"' : ' disabled') + ' title="' + esc(c + SEP + u.nama_unit) + (any ? '' : ' (belum ada data)') + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
+      });
+    });
     return '<div class="nav-tree">' + h + '</div>';
   }
   function navHtml() {
@@ -992,7 +1008,7 @@
     const item = (r, i, t) => '<button class="nav-item' + (state.route === r ? ' active' : '') + '" data-go="' + r + '"><span class="nav-ico">' + i + '</span><span>' + esc(t) + '</span></button>';
     let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard');
     const n = [];
-    if (routeAllowed('in')) n.push(item('in', ICON.in, 'Input Layanan'));
+    if (routeAllowed('in')) n.push(item('in', ICON.in, 'Input Kunjungan'));
     if (routeAllowed('folder')) n.push(item('folder', ICON.folder, 'Data Layanan') + folderTreeHtml());
     ['Unit', 'Pemeriksaan', 'Petugas', 'Jaminan'].forEach(t => { if (routeAllowed('m:' + t)) n.push(item('m:' + t, ICON[t], DEFS[t].title)); });
     if (n.length) h += sec('Layanan: N, P, Q, R, S') + n.join('');
@@ -1035,7 +1051,7 @@
   function routeInfo(r) {
     if (r === 'none') return ['SIMPATIK', 'Belum ada menu yang diaktifkan'];
     if (r === 'dashboard') return ['Dashboard', 'Ringkasan layanan pasien (jumlah saja, tanpa identitas)'];
-    if (r === 'in') return ['Input Layanan', 'Catat jumlah layanan per tanggal dan unit'];
+    if (r === 'in') return ['Input Kunjungan', 'Catat jumlah kunjungan per tanggal dan unit'];
     if (r === 'folder') return ['Data Layanan', 'Telusuri data layanan per folder: modul, kategori, dan jenis pelayanan'];
     if (r === 'rm-rekap') return ['Rekap Layanan', 'Rekam Medis — rekap jumlah layanan menurut periode dan kelompok'];
     if (r === 'rm-db') return ['Database Layanan', 'Rekam Medis — seluruh catatan layanan (hanya jumlah)'];
@@ -1094,13 +1110,31 @@
       '<div class="two-col">' + top('Per modul', sumBy(bulan, r => unitRoot(r.kode_unit)), lbl.unit) + top('Jaminan', sumBy(bulan, r => r.jaminan), lbl.jaminan) + '</div>' +
       '<div class="two-col">' + top('Pemeriksaan terbanyak', sumBy(bulan, r => r.kode_periksa), lbl.periksa) + top('Unit terbanyak', sumBy(bulan, r => r.kode_unit), lbl.unit) + '</div>' +
       '<div class="two-col">' + top('Perujuk', sumBy(bulan, r => r.perujuk), lbl.perujuk) + top('Petugas', sumBy(bulan, r => r.kode_petugas), lbl.petugas) + '</div>' +
-      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" data-go="in">+ Input Layanan</button>' : '') + '</div><div class="panel-body"><div class="table-responsive">' +
+      '<div class="panel"><div class="panel-head"><h4>Input terbaru</h4>' + (routeAllowed('in') ? '<button class="btn btn-primary btn-sm" data-go="in">+ Input Kunjungan</button>' : '') + '</div><div class="panel-body"><div class="table-responsive">' +
       '<table class="t tidy"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Pemeriksaan</th><th>Jaminan</th><th class="num">Jumlah</th></tr></thead><tbody>' +
       (last.length ? last.map(r => '<tr><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(lbl.unit(r.kode_unit)) + '</td><td>' + esc(lbl.periksa(r.kode_periksa)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td></tr>').join('') : '<tr><td colspan="5" class="empty">Belum ada data layanan.</td></tr>') +
       '</tbody></table></div></div></div>';
   }
 
-  /* ====================== INPUT LAYANAN ====================== */
+  /* ====================== INPUT KUNJUNGAN ====================== */
+  // Kolom Rujukan: Tidak = langsung simpan (datang sendiri); Ya = pilih Faskes Perujuk lalu tenaga di faskes itu (dari Pihak Ketiga O.07)
+  function rujukHtml(cur) {
+    const pp = perujukParts(cur), tn = tenagaOpts(pp.faskes);
+    return '<select class="form-control ly-rj" aria-label="Rujukan"><option value="Tidak"' + (pp.ya ? '' : ' selected') + '>Tidak</option><option value="Ya"' + (pp.ya ? ' selected' : '') + '>Ya, dirujuk</option></select>' +
+      '<div class="ly-rjx"' + (pp.ya ? '' : ' hidden') + '>' +
+      '<select class="form-control ly-fk" aria-label="Faskes Perujuk">' + selectOptionsHtml(faskesOpts(), pp.faskes, '— Faskes Perujuk —') + '</select>' +
+      '<select class="form-control ly-r" aria-label="Tenaga Perujuk"' + (pp.faskes && !tn.length ? ' hidden' : '') + '>' + selectOptionsHtml(tn, pp.tenaga, '— Tenaga di faskes —') + '</select></div>';
+  }
+  // Hasil kolom Rujukan satu baris: kode perujuk, atau {err} bila belum lengkap
+  function rujukValue(tr) {
+    if ($('.ly-rj', tr).value !== 'Ya') return { v: PERUJUK_SENDIRI };
+    const fk = $('.ly-fk', tr).value;
+    if (!fk) return { err: 'Faskes Perujuk' };
+    const tn = tenagaOpts(fk);
+    if (!tn.length) return { v: fk };
+    const t = $('.ly-r', tr).value;
+    return t ? { v: t } : { err: 'Tenaga di faskes perujuk' };
+  }
   function lyRowHtml(unit, it) {
     it = it || {};
     const sel = (cls, opts, cur, ph, label) => '<select class="form-control ' + cls + '" aria-label="' + label + '">' + selectOptionsHtml(opts, cur, ph) + '</select>';
@@ -1109,7 +1143,7 @@
       '<td>' + sel('ly-j', jaminanOpts(), it.jaminan, '— Jaminan —', 'Jaminan') + '</td>' +
       '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, '— Petugas —', 'Petugas') + '</td>' +
       '<td><input type="number" class="form-control ly-n" min="1" max="99999" step="1" inputmode="numeric" value="' + esc(it.jumlah || '') + '" aria-label="Jumlah" style="min-width:84px"></td>' +
-      '<td>' + sel('ly-r', perujukOpts(), it.perujuk, '— Perujuk —', 'Perujuk') + '</td>' +
+      '<td class="ly-rujuk">' + rujukHtml(it.perujuk) + '</td>' +
       '<td class="act"><button type="button" class="btn btn-outline btn-sm btn-ic" data-act="ly-del" title="Hapus baris" aria-label="Hapus baris">✕</button></td></tr>';
   }
   // Pilihan unit dikelompokkan per modul (N, P, Q, R, S); jenis di bawah kategori diberi keterangan kategorinya
@@ -1135,13 +1169,13 @@
     const unit = okU(dh.kode_unit) ? dh.kode_unit : (okU(fold.inputUnit) ? fold.inputUnit : us[0].u.kode_unit);
     const items = d.rows && d.rows.length ? d.rows : [{}];
     $('#view').innerHTML =
-      '<div class="panel"><div class="panel-head"><h4>➕ Input Layanan</h4><small class="muted">Catat jumlah pasien, bukan identitas pasien.</small></div><div class="panel-body">' +
+      '<div class="panel"><div class="panel-head"><h4>➕ Input Kunjungan</h4><small class="muted">Catat jumlah pasien, bukan identitas pasien.</small></div><div class="panel-body">' +
       '<form id="frmLy" novalidate><div class="form-grid">' +
       '<div class="fg"><label for="ly_tgl">Tanggal Layanan *</label><input id="ly_tgl" type="date" class="form-control" max="' + today() + '" value="' + esc(dh.tanggal || today()) + '" required></div>' +
-      '<div class="fg"><label for="ly_unit">Unit Pelayanan *</label><select id="ly_unit" class="form-control" required>' + unitSelectHtml(us, unit) + '</select></div>' +
+      '<div class="fg"><label for="ly_unit">Unit Pelayanan *</label><select id="ly_unit" class="form-control" required' + (us.length === 1 ? ' disabled' : '') + '>' + unitSelectHtml(us, unit) + '</select><small class="muted">' + (us.length === 1 ? 'Unit dikunci sesuai hak input akun Anda.' : 'Hanya unit yang diizinkan untuk akun Anda (' + us.length + ' unit).') + '</small></div>' +
       '</div>' +
-      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris Layanan</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi pemeriksaan, jaminan, petugas, dan perujuk pada tanggal tersebut.</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:880px"><thead><tr><th>Pemeriksaan *</th><th>Jaminan *</th><th>Petugas *</th><th class="num">Jumlah *</th><th>Perujuk *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
+      '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris Layanan</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi pemeriksaan, jaminan, petugas, dan rujukan pada tanggal tersebut.</small></div>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:940px"><thead><tr><th>Pemeriksaan *</th><th>Jaminan *</th><th>Petugas *</th><th class="num">Jumlah *</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
       items.map(it => lyRowHtml(unit, it)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">0</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
@@ -1156,6 +1190,18 @@
     const form = $('#frmLy');
     lyTotals();
     form.addEventListener('input', e => { if (e.target.classList.contains('ly-n')) lyTotals(); });
+    form.addEventListener('change', e => {
+      const t = e.target, tr = t.closest('.ly-row'); if (!tr) return;
+      if (t.classList.contains('ly-rj')) {
+        const ya = t.value === 'Ya', bx = $('.ly-rjx', tr);
+        bx.hidden = !ya;
+        if (!ya) { $('.ly-fk', tr).value = ''; $('.ly-r', tr).innerHTML = selectOptionsHtml([], '', '— Tenaga di faskes —'); $('.ly-r', tr).hidden = false; }
+      } else if (t.classList.contains('ly-fk')) {
+        const tn = tenagaOpts(t.value), s2 = $('.ly-r', tr);
+        s2.innerHTML = selectOptionsHtml(tn, '', '— Tenaga di faskes —');
+        s2.hidden = !!t.value && !tn.length;
+      }
+    });
     $('#ly_unit').addEventListener('change', () => {
       const u = $('#ly_unit').value;
       $$('#lyRows .ly-p').forEach(s => { const cur = s.value; s.innerHTML = selectOptionsHtml(periksaOpts(u), cur, '— Pemeriksaan —'); });
@@ -1170,9 +1216,10 @@
       const trs = $$('#lyRows .ly-row');
       for (let i = 0; i < trs.length; i++) {
         const tr = trs[i];
-        const r = { kode_periksa: $('.ly-p', tr).value, jaminan: $('.ly-j', tr).value, kode_petugas: $('.ly-g', tr).value, jumlah: String($('.ly-n', tr).value).trim(), perujuk: $('.ly-r', tr).value };
+        const r = { kode_periksa: $('.ly-p', tr).value, jaminan: $('.ly-j', tr).value, kode_petugas: $('.ly-g', tr).value, jumlah: String($('.ly-n', tr).value).trim(), perujuk: '' };
+        const rv = rujukValue(tr); if (rv.v) r.perujuk = rv.v;
         const miss = [];
-        if (!r.kode_periksa) miss.push('Pemeriksaan'); if (!r.jaminan) miss.push('Jaminan'); if (!r.kode_petugas) miss.push('Petugas'); if (!r.jumlah) miss.push('Jumlah'); if (!r.perujuk) miss.push('Perujuk');
+        if (!r.kode_periksa) miss.push('Pemeriksaan'); if (!r.jaminan) miss.push('Jaminan'); if (!r.kode_petugas) miss.push('Petugas'); if (!r.jumlah) miss.push('Jumlah'); if (rv.err) miss.push(rv.err);
         if (miss.length) { Swal.fire('Baris ' + (i + 1) + ' belum lengkap', 'Isi: ' + miss.join(', '), 'warning'); return; }
         if (!/^\d+$/.test(r.jumlah) || +r.jumlah < 1 || +r.jumlah > 99999) { Swal.fire('Baris ' + (i + 1), 'Jumlah harus bilangan bulat 1 sampai 99999.', 'warning'); return; }
         const k = [r.kode_periksa, r.jaminan, r.kode_petugas, r.perujuk].join('|');
@@ -1331,10 +1378,16 @@
   // Klik folder di panel navigasi: buka/tutup folder yang sama di tabel (dari halaman lain: pindah ke Data Layanan dan buka foldernya)
   function navFd(c) {
     const on = state.route === 'folder';
-    fold.open[c] = on && fold.open[c] ? false : true;
+    const was = on && fold.open[c];
+    fold.open[c] = !was;
+    if (!was) unitChain(c).forEach(a => { fold.open[a] = true; });   // induknya ikut terbuka agar folder terlihat di tabel
     fold.hl = c;
     if (!on) go('folder'); else fdSync();
     if (fold.open[c]) { const el = document.querySelector('tr[data-fd="' + c + '"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
+  }
+  function navFdAll() {
+    fold.hl = '';
+    if (state.route !== 'folder') go('folder'); else fdAll(true);
   }
   function renderFolderPage() {
     const S = lfState('folder'), vis = visibleUnits();
@@ -1775,7 +1828,7 @@
     const menuTbl = '<table class="t akses-tbl">' + head('m', 'Menu') + '<tbody>' + Object.keys(MENU_FLAGS).map(k => '<tr><td><strong>' + esc(MENU_NAMA[k]) + '</strong></td>' + FLAG_URUT.map(f => box('m', k, f, MENU_FLAGS[k])).join('') + '</tr>').join('') + '</tbody></table>';
     const unitTbl = '<table class="t akses-tbl">' + head('u', 'Unit / Folder') + '<tbody>' + units.map(x => '<tr><td>' + '<span style="padding-left:' + (x.depth * 16) + 'px">' + esc(x.u.kode_unit + SEP + x.u.nama_unit) + '</span></td>' + FLAG_URUT.map(f => box('u', x.u.kode_unit, f, 'LICED')).join('') + '<td class="ck"><button type="button" class="link-sm" data-act="ak-kids" data-k="' + esc(x.u.kode_unit) + '" title="Salin centangan baris ini ke semua sub-unit">↓ salin</button></td></tr>').join('') + '</tbody></table>';
     openModal('Atur Akses — ' + u.username + ' (' + u.nama + ')',
-      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input Layanan, Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu (per folder, tidak otomatis ke sub-unit; pakai tombol "↓ salin").</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
+      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input Kunjungan, Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu (per folder, tidak otomatis ke sub-unit; pakai tombol "↓ salin").</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
       '<div class="akses-scroll"><details class="ak-sec" open><summary>Menu <span class="ak-cnt" id="akCm">0</span></summary><div class="ak-body">' + menuTbl + '</div></details>' +
       '<details class="ak-sec" open><summary>Unit / Folder <span class="ak-cnt" id="akCu">0</span></summary><div class="ak-body"><div class="ak-tools"><button type="button" class="link-sm" data-act="ak-all" data-v="1">Centang semua</button><button type="button" class="link-sm" data-act="ak-all" data-v="0">Kosongkan semua</button></div>' + unitTbl + '</div></details></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="close-modal">Batal</button><button type="submit" class="btn btn-primary">💾 Simpan Akses</button></div></form>');
@@ -2174,6 +2227,7 @@
       case 'edit': { const rec = getRec(t, k); if (rec) openForm(t, Object.assign({}, rec), 'update'); break; }
       case 'del': confirmDelete(t, k); break;
       case 'nav-fd': navFd(k); break;
+      case 'nav-fd-all': navFdAll(); break;
       case 'fd-toggle': fdToggle(k); break;
       case 'fd-all': fdAll(true); break;
       case 'fd-none': fdAll(false); break;
