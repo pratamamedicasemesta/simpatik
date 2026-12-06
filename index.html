@@ -1082,10 +1082,10 @@
       const nd = m.byU[c], open = !!nd && nd.canOpen && !!fold.open[c];
       h += '<button class="nav-sub' + (lv ? ' nv-l' + Math.min(lv + 1, 4) : '') + (state.route === 'folder' && fold.hl === c ? ' active' : '') + '" data-act="nav-fd" data-k="' + esc(c) + '" title="' + esc(c + SEP + u.nama_unit) + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
     };
-    // Pohon bertingkat: anak modul selalu tampil; tingkat di bawahnya hanya bila foldernya sedang terbuka (mengikuti tampilan tabel Pengorganisasian)
+    // Pohon bertingkat: isi sebuah folder tampil hanya bila folder itu sedang terbuka (mengikuti tampilan tabel Pengorganisasian)
     const walk = (c, lv) => {
       btn(c, lv);
-      if (lv > 0 && !fold.open[c]) return;
+      if (!fold.open[c]) return;
       D.unit.filter(u => u.kode_induk === c && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(u => walk(u.kode_unit, lv + 1));
     };
     PENG.filter(c => vis[c]).forEach(c => walk(c, 0));
