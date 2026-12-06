@@ -322,6 +322,8 @@
     .nav-sub .nv-c{width:18px;flex:0 0 18px;font-size:12px;text-align:center}
     .nav-tree .nav-sub{padding-left:10px}
     .nav-tree .nav-sub.nv-l2{padding-left:26px;font-size:12px}
+    .nav-tree .nav-sub.nv-l3{padding-left:42px;font-size:12px}
+    .nav-tree .nav-sub.nv-l4{padding-left:58px;font-size:12px}
     .fd-in{margin-left:8px;padding:1px 8px;font-size:11.5px}
     .lk-title{text-align:center;font-weight:800;font-size:15px;letter-spacing:.3px;margin:6px 0 2px}
     .lk-tbl .lk-sec td{background:#fef9c3;font-weight:700}
@@ -1078,12 +1080,15 @@
     const btn = (c, lv) => {
       const u = by(D.unit, 'kode_unit', c); if (!u) return;
       const nd = m.byU[c], open = !!nd && nd.canOpen && !!fold.open[c];
-      h += '<button class="nav-sub' + (lv ? ' nv-l2' : '') + (state.route === 'folder' && fold.hl === c ? ' active' : '') + '" data-act="nav-fd" data-k="' + esc(c) + '" title="' + esc(c + SEP + u.nama_unit) + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
+      h += '<button class="nav-sub' + (lv ? ' nv-l' + Math.min(lv + 1, 4) : '') + (state.route === 'folder' && fold.hl === c ? ' active' : '') + '" data-act="nav-fd" data-k="' + esc(c) + '" title="' + esc(c + SEP + u.nama_unit) + '"><span class="nv-c">' + (open ? '📂' : '📁') + '</span><span class="nv-t">' + esc(c + ' ' + u.nama_unit) + '</span></button>';
     };
-    PENG.filter(c => vis[c]).forEach(c => {
-      btn(c, 0);
-      D.unit.filter(u => u.kode_induk === c && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(u => btn(u.kode_unit, 1));
-    });
+    // Pohon bertingkat: anak modul selalu tampil; tingkat di bawahnya hanya bila foldernya sedang terbuka (mengikuti tampilan tabel Pengorganisasian)
+    const walk = (c, lv) => {
+      btn(c, lv);
+      if (lv > 0 && !fold.open[c]) return;
+      D.unit.filter(u => u.kode_induk === c && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(u => walk(u.kode_unit, lv + 1));
+    };
+    PENG.filter(c => vis[c]).forEach(c => walk(c, 0));
     return '<div class="nav-tree">' + h + '</div>';
   }
   function navHtml() {
@@ -2678,7 +2683,7 @@
   }
   function lkPrint() {
     openPrintDlg({
-      scope: 'Layanan', orient: 'landscape', title: lkJudul(), ket: () => (LK.src === 'J' ? 'laporan jenis ' + LK.bk : 'laporan kunjungan') + ' (' + lkPeriod().teks + ')',
+      scope: 'Layanan', orient: 'landscape', title: lkJudul(LK.jenis[0]), ket: () => (LK.src === 'J' ? 'laporan jenis ' + LK.bk : 'laporan kunjungan') + ' (' + lkPeriod().teks + ')',
       build: (info, o) => {
         return LK.jenis.map((jen, i) => { const t = lkTableData(jen); return '<div class="pr-page">' + kopHtml(info.settings, titleHtml(LK.jenis.length > 1 || !o.title ? lkJudul(jen) : o.title), metaHtml(t.per.teks, o)) + lkHtml(t, true) + signsHtml(info.signers, o, info.settings) + '</div>'; }).join('');
       }
