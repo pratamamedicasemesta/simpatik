@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 15, NEED_CODE_REV = 10;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 16, NEED_CODE_REV = 11;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -832,12 +832,15 @@
   // Master Modul / Kategori / Jenis = tiga menu atas tabel Pengorganisasian yang sama (tingkat 0, 1, 2)
   const UNIT_LV = { Modul: 0, Kategori: 1, Jenis: 2, 'Sub Jenis': 3 };
   const UNIT_LV_NAMA = ['Modul', 'Kategori', 'Jenis', 'Sub Jenis'];
-  // Unit asal pasien (kolom UNIT pada Kunjungan Tindakan, Fisioterapi dan penunjang N.03) - sama dengan setelan Server Rev 9
-  const ASAL_PERLU = ['N.03.', 'N.02.007', 'N.02.008'], ASAL_PILIHAN = ['N.02.002', 'N.02.003', 'N.02.005', 'N.02.006'];
-  const asalPerlu = c => !!c && ASAL_PERLU.some(a => String(c).indexOf(a) === 0);
-  const asalOpts = () => ASAL_PILIHAN.filter(c => by(D.unit, 'kode_unit', c) && !unitEff(c).hide).map(c => ({ v: c, l: lbl.unitNama(c) }));
+  // Rev 11/16: Unit asal pasien (kolom UNIT pada Input Kunjungan) diatur Admin di Pengorganisasian (asal_pakai / asal_pilihan), tidak lagi tetap di kode
+  const asalPerlu = c => { if (!c) return false; let v = ''; unitChain(c).slice().reverse().forEach(x => { const u = by(D.unit, 'kode_unit', x); if (u && u.asal_pakai) v = u.asal_pakai; }); return v === 'Ya'; };
+  const asalAll = () => D.unit.filter(u => u.asal_pilihan === 'Ya').sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).map(u => u.kode_unit);
+  const asalOpts = () => asalAll().filter(c => !unitEff(c).hide).map(c => ({ v: c, l: lbl.unitNama(c) }));
   // Rev 15: kolom Unit = unit asal pasien (kode + nama); bila tidak ada, pelayanannya. Kolom Pemeriksaan = nama jenis.
   const pelOfUnit = c => unitChain(c).find(x => /^N\.0[23]\.\d{3}$/.test(x)) || '';
+  // Rev 16: kolom Pelayanan pada Database/Daftar; data Input Jenis (modul R/Q/S/P) dipetakan ke pelayanannya
+  const PEL_MOD = { R: 'N.02.007', Q: 'N.02.008', S: 'N.03.003', P: 'N.03.006' };
+  const pelTxt = r => lbl.unit(pelOfUnit(r.kode_unit) || PEL_MOD[unitRoot(r.kode_unit)] || r.kode_unit);
   const isK = r => jenisOf(r) === 'K';
   const unitTxt = r => isK(r) ? lbl.unit(r.unit_asal || pelOfUnit(r.kode_unit) || r.kode_unit) : lbl.unit(r.kode_unit) + (r.unit_asal ? ' · asal ' + lbl.unitNama(r.unit_asal) : '');
   const periksaTxt = r => isK(r) && !r.kode_periksa ? lbl.unitNama(r.kode_unit) : lbl.periksa(r.kode_periksa);
@@ -1097,13 +1100,14 @@
     let h = sec('Ringkasan') + item('dashboard', ICON.dashboard, 'Dashboard'), any = false;
     const grp = (title, list) => { if (list.length) { h += sec(title) + list.join(''); any = true; } };
     if (routeAllowed('folder') && PENG.some(c => visibleUnits()[c])) { h += sec('Pengorganisasian') + folderTreeHtml(); any = true; }
-    const inp = BID.filter(b => b.kind === 'K' && routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, b.judul));
+    const inp = BID.filter(b => routeAllowed('in:' + b.k)).map(b => item('in:' + b.k, b.ico, b.judul));
     if (routeAllowed('rh')) inp.push(item('rh', ICON.rh, 'Rekam Medis'));
     grp('Input', inp);
     const db = BID.filter(b => routeAllowed('db:' + b.k)).map(b => item('db:' + b.k, ICON['rm-db'], b.judul));
     if (routeAllowed('rhdb')) db.push(item('rhdb', ICON['rm-db'], 'Rekam Medis'));
     grp('Database', db);
     const lp = BID.filter(b => b.kind === 'K' && routeAllowed('lp:' + b.k)).map(b => item('lp:' + b.k, ICON.lap, b.judul));
+    BID.filter(b => b.kind === 'P' && routeAllowed('lj:' + b.k)).forEach(b => lp.push(item('lj:' + b.k, ICON.lap, 'Jenis ' + b.judul)));
     if (routeAllowed('lap')) lp.push(item('lap', ICON.lap, 'Rekam Medis'));
     if (routeAllowed('rm-rekap')) lp.push(item('rm-rekap', ICON['rm-rekap'], 'Rekap Layanan'));
     grp('Laporan', lp);
@@ -1264,30 +1268,27 @@
   }
 
   /* ====================== INPUT KUNJUNGAN ====================== */
-  // Kolom Rujukan: Tidak = langsung simpan (datang sendiri); Ya = pilih Faskes Perujuk lalu tenaga di faskes itu (dari Pihak Ketiga O.07)
-  function rujukHtml(cur, opt) {
+  // Rev 16: Rujukan = dua kolom, Faskes Perujuk lalu Nama Tenaga Perujuk (data Pihak Ketiga O.07). Faskes kosong = tidak dirujuk.
+  function rujukCells(cur) {
     const pp = perujukParts(cur), tn = tenagaOpts(pp.faskes);
-    return '<select class="form-control ly-rj" aria-label="Rujukan"><option value="Tidak"' + (pp.ya ? '' : ' selected') + '>' + (opt ? '—' : 'Tidak') + '</option><option value="Ya"' + (pp.ya ? ' selected' : '') + '>Ya, dirujuk</option></select>' +
-      '<div class="ly-rjx"' + (pp.ya ? '' : ' hidden') + '>' +
-      '<select class="form-control ly-fk" aria-label="Faskes Perujuk">' + selectOptionsHtml(faskesOpts(), pp.faskes, '— Faskes Perujuk —') + '</select>' +
-      '<select class="form-control ly-r" aria-label="Tenaga Perujuk"' + (pp.faskes && !tn.length ? ' hidden' : '') + '>' + selectOptionsHtml(tn, pp.tenaga, '— Tenaga di faskes —') + '</select></div>';
+    return '<td class="ly-rujuk"><select class="form-control ly-fk" aria-label="Faskes Perujuk">' + selectOptionsHtml(faskesOpts(), pp.faskes, '— Faskes Perujuk —') + '</select></td>' +
+      '<td class="ly-rujuk"><select class="form-control ly-r" aria-label="Nama Tenaga Perujuk"' + (!pp.faskes || !tn.length ? ' disabled' : '') + '>' + selectOptionsHtml(tn, pp.tenaga, !pp.faskes ? '— pilih faskes dulu —' : tn.length ? '— Nama Tenaga Perujuk —' : '— tidak ada tenaga —') + '</select></td>';
   }
+  const RUJUK_HEAD = '<th>Faskes Perujuk</th><th>Nama Tenaga Perujuk</th>';
   // Hasil kolom Rujukan satu baris: kode perujuk, atau {err} bila belum lengkap
   function rujukValue(tr, opt) {
-    if ($('.ly-rj', tr).value !== 'Ya') return { v: opt ? '' : PERUJUK_SENDIRI };   // opt: Rujukan boleh kosong (Input Kunjungan dan Input Jenis)
-
     const fk = $('.ly-fk', tr).value;
-    if (!fk) return { err: 'Faskes Perujuk' };
+    if (!fk) return { v: opt ? '' : PERUJUK_SENDIRI };   // opt: Rujukan boleh kosong (Input Kunjungan dan Input Jenis)
     const tn = tenagaOpts(fk);
     if (!tn.length) return { v: fk };
     const t = $('.ly-r', tr).value;
-    return t ? { v: t } : { err: 'Tenaga di faskes perujuk' };
+    return t ? { v: t } : { err: 'Nama Tenaga Perujuk' };
   }
   // ---- Input Kunjungan (Excel klien): Pelayanan di atas; baris = [Unit asal] + Jenis Kunjungan + Petugas + L + P
   let K_US = [];
   const kPelayanan = us => { const o = []; us.forEach(x => { const p = x.u.kode_induk; if (o.indexOf(p) < 0) o.push(p); }); return o; };
   const kJenisOpts = pel => K_US.filter(x => x.u.kode_induk === pel).map(x => ({ v: x.u.kode_unit, l: x.u.nama_unit }));
-  const kHead = pel => '<tr>' + (asalPerlu(pel) ? '<th>Unit *</th>' : '') + '<th>Jenis Kunjungan *</th><th>Petugas</th><th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan</th><th class="act"></th></tr>';
+  const kHead = pel => '<tr>' + (asalPerlu(pel) ? '<th>Unit *</th>' : '') + '<th>Jenis Kunjungan *</th><th>Petugas</th><th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th>' + RUJUK_HEAD + '<th class="act"></th></tr>';
   function kRowHtml(pel, it) {
     const sel = (cls, opts, cur, ph, label) => '<select class="form-control ' + cls + '" aria-label="' + label + '">' + selectOptionsHtml(opts, cur, ph) + '</select>';
     const nin = (cls, label, v) => '<td><input type="number" class="form-control ' + cls + '" min="0" max="99999" step="1" inputmode="numeric" value="' + esc(v == null ? '' : v) + '" aria-label="' + label + '" style="min-width:78px"></td>';
@@ -1295,7 +1296,7 @@
       '<td>' + sel('ly-u', kJenisOpts(pel), it.kode_unit, '— Jenis Kunjungan —', 'Jenis Kunjungan') + '</td>' +
       '<td>' + sel('ly-g', petugasOpts(it.kode_unit || pel), it.kode_petugas, '— Tanpa petugas —', 'Petugas') + '</td>' +
       nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) + '<td class="num"><strong class="ly-t">0</strong></td>' +
-      '<td class="ly-rujuk">' + rujukHtml(it.perujuk, true) + '</td>' +
+      rujukCells(it.perujuk) +
       '<td class="act"><button type="button" class="btn btn-outline btn-sm btn-ic" data-act="ly-del" title="Hapus baris" aria-label="Hapus baris">✕</button></td></tr>';
   }
   function renderInputK(bd, us, sc) {
@@ -1314,7 +1315,7 @@
       '<div class="fg"><label for="ly_unit">Pelayanan *</label><select id="ly_unit" class="form-control" required' + (pels.length === 1 ? ' disabled' : '') + '>' + pelSel + '</select><small class="muted">' + (sc ? 'Dikunci pada folder ' + esc(lbl.unit(sc)) + '. <a href="#" data-go="in:' + bd.k + '">Tampilkan semua pelayanan</a>' : pels.length === 1 ? 'Dikunci sesuai hak input akun Anda.' : 'Hanya pelayanan yang diizinkan untuk akun Anda (' + pels.length + ').') + '</small></div>' +
       '</div>' +
       '<div style="margin:16px 0 6px"><strong>Baris Kunjungan</strong> <small class="muted">Satu baris = jumlah pasien untuk satu jenis kunjungan' + '</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:980px"><thead id="lyHead">' + kHead(pel) + '</thead><tbody id="lyRows">' + items.map(it => kRowHtml(pel, it)).join('') + '</tbody></table></div>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:1080px"><thead id="lyHead">' + kHead(pel) + '</thead><tbody id="lyRows">' + items.map(it => kRowHtml(pel, it)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">0</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
     wireInputK(bd.k);
@@ -1322,16 +1323,10 @@
   // Kolom Rujukan: tampil/sembunyi kotak Faskes & Tenaga (dipakai semua form input)
   function wireRujuk(form) {
     form.addEventListener('change', e => {
-      const t = e.target, tr = t.closest('.ly-row'); if (!tr) return;
-      if (t.classList.contains('ly-rj')) {
-        const ya = t.value === 'Ya', bx = $('.ly-rjx', tr);
-        bx.hidden = !ya;
-        if (!ya) { $('.ly-fk', tr).value = ''; $('.ly-r', tr).innerHTML = selectOptionsHtml([], '', '— Tenaga di faskes —'); $('.ly-r', tr).hidden = false; }
-      } else if (t.classList.contains('ly-fk')) {
-        const tn = tenagaOpts(t.value), s2 = $('.ly-r', tr);
-        s2.innerHTML = selectOptionsHtml(tn, '', '— Tenaga di faskes —');
-        s2.hidden = !!t.value && !tn.length;
-      }
+      const t = e.target, tr = t.closest('.ly-row'); if (!tr || !t.classList.contains('ly-fk')) return;
+      const tn = tenagaOpts(t.value), s2 = $('.ly-r', tr);
+      s2.innerHTML = selectOptionsHtml(tn, '', !t.value ? '— pilih faskes dulu —' : tn.length ? '— Nama Tenaga Perujuk —' : '— tidak ada tenaga —');
+      s2.disabled = !t.value || !tn.length;
     });
   }
   // Petugas mengikuti setelan unit (Pengorganisasian); pilihan yang sudah tidak diizinkan dikosongkan
@@ -1390,7 +1385,7 @@
       '<td>' + sel('ly-p', it.kode_unit ? periksaOpts(it.kode_unit) : [], it.kode_periksa, '— Jenis —', 'Jenis') + '</td>' +
       '<td><select class="form-control ly-g" data-ph="— Petugas —" aria-label="Petugas">' + selectOptionsHtml(petugasOpts(it.kode_unit), it.kode_petugas, '— Petugas —') + '</select></td>' +
       nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) + '<td class="num"><strong class="ly-t">0</strong></td>' +
-      '<td class="ly-rujuk">' + rujukHtml(it.perujuk, true) + '</td>' +
+      rujukCells(it.perujuk) +
       '<td class="act"><button type="button" class="btn btn-outline btn-sm btn-ic" data-act="ly-del" title="Hapus baris" aria-label="Hapus baris">✕</button></td></tr>';
   }
   function renderInputJ(bd, us) {
@@ -1402,7 +1397,7 @@
       '<form id="frmLy" data-kind="P" data-bid="' + bd.k + '" novalidate><div class="form-grid">' +
       '<div class="fg"><label for="ly_tgl">Tanggal *</label><input id="ly_tgl" type="date" class="form-control" max="' + today() + '" value="' + esc(dh.tanggal || today()) + '" required></div></div>' +
       '<div style="margin:16px 0 6px"><strong>Baris ' + esc(bd.judul) + '</strong> <small class="muted">Satu baris = jumlah pasien untuk satu jenis, petugas, dan unit asal</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:1100px"><thead id="lyHead"><tr><th>Unit asal *</th><th>Kategori *</th><th>Jenis *</th><th>Petugas *</th><th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:1240px"><thead id="lyHead"><tr><th>Unit asal *</th><th>Kategori *</th><th>Jenis *</th><th>Petugas *</th><th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th>' + RUJUK_HEAD + '<th class="act"></th></tr></thead><tbody id="lyRows">' +
       items.map(it => jRowHtml(it)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">1</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
@@ -1458,7 +1453,7 @@
       '<td>' + sel('ly-g', petugasOpts(), it.kode_petugas, kind === 'P' ? '— Petugas —' : '— Tanpa petugas —', 'Petugas') + '</td>' +
       nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) +
       '<td class="num"><strong class="ly-t">0</strong></td>' +
-      '<td class="ly-rujuk">' + rujukHtml(it.perujuk) + '</td>' +
+      rujukCells(it.perujuk) +
       '<td class="act"><button type="button" class="btn btn-outline btn-sm btn-ic" data-act="ly-del" title="Hapus baris" aria-label="Hapus baris">✕</button></td></tr>';
   }
   // Pilihan unit dikelompokkan per modul (N, P, Q, R, S); jenis di bawah kategori diberi keterangan kategorinya
@@ -1497,7 +1492,7 @@
       '<div class="fg"><label for="ly_unit">Unit Pelayanan *</label><select id="ly_unit" class="form-control" required' + (us.length === 1 ? ' disabled' : '') + '>' + unitSelectHtml(us, unit) + '</select><small class="muted">' + (sc && us.length ? 'Dikunci pada folder ' + esc(lbl.unit(sc)) + ' (' + us.length + ' unit). <a href="#" data-go="in:' + bd.k + '">Tampilkan semua unit</a>' : us.length === 1 ? 'Unit dikunci sesuai hak input akun Anda.' : 'Hanya unit yang diizinkan untuk akun Anda (' + us.length + ' unit).') + '</small></div>' +
       '</div>' +
       '<div style="margin:16px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Baris ' + (P ? 'Pelayanan' : 'Kunjungan') + '</strong><small class="muted">Satu baris = jumlah pasien untuk kombinasi ' + (P ? 'pemeriksaan, jaminan, petugas, dan rujukan' : 'jaminan, petugas (bila ada), dan rujukan') + ' pada tanggal tersebut.</small></div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:' + (P ? 1020 : 900) + 'px"><thead><tr>' + (P ? '<th>Pemeriksaan *</th>' : '') + '<th>Jaminan *</th>' + '<th>Petugas' + (P ? ' *' : '') + '</th>' + '<th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th><th>Rujukan *</th><th class="act"></th></tr></thead><tbody id="lyRows">' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTable" style="min-width:' + (P ? 1020 : 900) + 'px"><thead><tr>' + (P ? '<th>Pemeriksaan *</th>' : '') + '<th>Jaminan *</th>' + '<th>Petugas' + (P ? ' *' : '') + '</th>' + '<th class="num">Laki-laki *</th><th class="num">Perempuan *</th><th class="num">Jumlah</th>' + RUJUK_HEAD + '<th class="act"></th></tr></thead><tbody id="lyRows">' +
       items.map(it => lyRowHtml(unit, it, kind)).join('') + '</tbody></table></div>' +
       '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline" data-act="ly-add">+ Tambah</button><div class="muted">Total: <strong id="lyTotal">0</strong> pasien · <span id="lyCount">0</span> baris</div></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="ly-reset">Kosongkan</button><button type="submit" class="btn btn-primary">💾 Simpan</button></div></form></div></div>';
@@ -1514,18 +1509,7 @@
     const form = $('#frmLy'), P = kind === 'P';
     lyTotals();
     form.addEventListener('input', e => { if (e.target.classList.contains('ly-l') || e.target.classList.contains('ly-pr')) lyTotals(); });
-    form.addEventListener('change', e => {
-      const t = e.target, tr = t.closest('.ly-row'); if (!tr) return;
-      if (t.classList.contains('ly-rj')) {
-        const ya = t.value === 'Ya', bx = $('.ly-rjx', tr);
-        bx.hidden = !ya;
-        if (!ya) { $('.ly-fk', tr).value = ''; $('.ly-r', tr).innerHTML = selectOptionsHtml([], '', '— Tenaga di faskes —'); $('.ly-r', tr).hidden = false; }
-      } else if (t.classList.contains('ly-fk')) {
-        const tn = tenagaOpts(t.value), s2 = $('.ly-r', tr);
-        s2.innerHTML = selectOptionsHtml(tn, '', '— Tenaga di faskes —');
-        s2.hidden = !!t.value && !tn.length;
-      }
-    });
+    wireRujuk(form);
     $('#ly_unit').addEventListener('change', () => {
       const u = $('#ly_unit').value;
       $$('#lyRows .ly-p').forEach(s => { const cur = s.value; s.innerHTML = selectOptionsHtml(periksaOpts(u), cur, '— Pemeriksaan —'); });
@@ -1571,7 +1555,7 @@
       lyTotals(); const s = $('.ly-a, .ly-p, .ly-j, .ly-u', tb.lastElementChild); if (s) s.focus();
     } else if (a === 'ly-del') {
       const tb = $('#lyRows'), tr = b.closest('.ly-row');
-      if (tb.children.length <= 1) { tr.querySelectorAll('select').forEach(s => { s.value = ''; }); tr.querySelectorAll('input[type=number]').forEach(n => { n.value = ''; }); const rj = $('.ly-rj', tr); if (rj) { rj.value = 'Tidak'; $('.ly-rjx', tr).hidden = true; } } else tr.remove();
+      if (tb.children.length <= 1) { tr.querySelectorAll('select').forEach(s => { s.value = ''; }); tr.querySelectorAll('input[type=number]').forEach(n => { n.value = ''; }); const fk = $('.ly-fk', tr), tg = $('.ly-r', tr); if (fk) { fk.value = ''; } if (tg) { tg.innerHTML = selectOptionsHtml([], '', '— pilih faskes dulu —'); tg.disabled = true; } } else tr.remove();
       lyTotals();
     } else if (a === 'ly-reset') { state.draft = null; renderInput($('#frmLy').dataset.bid); }
   }
@@ -1667,12 +1651,12 @@
     const showAct = (folder || isDb(kind)) && (menuOk('Layanan', 'E') || menuOk('Layanan', 'D'));
     box.innerHTML =
       '<div class="muted" style="margin-bottom:8px">' + fmtNum(live.length) + ' baris · total <strong>' + fmtNum(total(live)) + '</strong> pasien' + (S.from && state.layFrom && S.from < D.layananDari ? ' · periode lama dimuat sesuai kebutuhan' : '') + '</div>' +
-      '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Jenis</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
-      (view.length ? view.map(r => '<tr' + trCls('', r) + '><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + jenisBadge(r) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
+      '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Pelayanan</th><th>Unit</th><th>Pemeriksaan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
+      (view.length ? view.map(r => '<tr' + trCls('', r) + '><td class="dt">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(pelTxt(r)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
         (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' +
           (canEditRow(r) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="Layanan" data-k="' + esc(r.id) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
           (canDelRow(r) ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="Layanan" data-k="' + esc(r.id) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
-        : '<tr><td colspan="' + (showAct ? 11 : 10) + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>') +
+        : '<tr><td colspan="' + (showAct ? 10 : 9) + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>') +
       '</tbody></table></div>' +
       '<div class="pager"><span>Halaman ' + S.page + ' dari ' + pages + '</span><div class="btn-row"><button class="btn btn-outline btn-sm" data-act="ly-page" data-k="' + kind + '" data-p="' + (S.page - 1) + '"' + (S.page <= 1 ? ' disabled' : '') + '>‹ Sebelumnya</button><button class="btn btn-outline btn-sm" data-act="ly-page" data-k="' + kind + '" data-p="' + (S.page + 1) + '"' + (S.page >= pages ? ' disabled' : '') + '>Berikutnya ›</button></div></div>';
   }
@@ -1772,8 +1756,9 @@
   const isPelayanan = c => /^N\.0[23]\.\d{3}$/.test(c);
   const inLk = c => { if (!routeAllowed('in:kun')) return false; const ds = descendants(c); return inputUnitsB('kun').some(x => ds[x.u.kode_unit]); };
   // Admin: atur apakah sebuah folder tampil di form input dan petugas mana yang muncul (kosong = ikut induk, atau semua petugas)
+  const bisaSetelan = () => isAdmin() || menuOk('Unit', 'E');   // Rev 16: Admin, atau akun yang diberi hak Ubah Pengorganisasian lewat Atur Akses
   function unitSetting(code) {
-    if (!isAdmin()) return;
+    if (!bisaSetelan()) return;
     const u = by(D.unit, 'kode_unit', code); if (!u) return;
     const cur = u.petugas_unit ? u.petugas_unit.split(',') : [];
     const pet = D.petugas.slice().sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas));
@@ -1782,9 +1767,12 @@
       '<div class="muted" style="margin-bottom:4px">Petugas yang muncul. Kosongkan semua centang = ikut folder induk (atau semua petugas bila induk juga kosong).</div>' +
       '<div id="us_pet" style="max-height:230px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px">' +
       (pet.length ? pet.map(p => '<label style="display:block;padding:2px 0"><input type="checkbox" class="us-p" value="' + esc(p.kode_petugas) + '"' + (cur.indexOf(p.kode_petugas) > -1 ? ' checked' : '') + '> ' + esc(p.nama_petugas) + (p.jabatan ? ' <span class="muted">— ' + esc(p.jabatan) + '</span>' : '') + '</label>').join('') : '<span class="muted">Belum ada petugas.</span>') + '</div>' +
-      '<label style="display:block;margin-top:10px"><input type="checkbox" id="us_turunan"> Terapkan juga ke semua unit di dalam folder ini</label></div>';
+      '<label style="display:block;margin-top:10px"><input type="checkbox" id="us_turunan"> Terapkan juga ke semua unit di dalam folder ini</label>' +
+      (isPelayanan(code) ? '<hr style="margin:12px 0"><div class="muted" style="margin-bottom:4px">Kolom Unit (asal pasien) pada Input Kunjungan</div>' +
+        '<label style="display:block;margin-bottom:6px">Pakai kolom Unit pada pelayanan ini <select id="us_apakai" class="form-control" style="display:inline-block;width:auto;margin-left:6px"><option value=""' + (u.asal_pakai ? '' : ' selected') + '>Ikut folder induk</option><option value="Ya"' + (u.asal_pakai === 'Ya' ? ' selected' : '') + '>Ya</option><option value="Tidak"' + (u.asal_pakai === 'Tidak' ? ' selected' : '') + '>Tidak</option></select></label>' +
+        '<label style="display:block"><input type="checkbox" id="us_apilih"' + (u.asal_pilihan === 'Ya' ? ' checked' : '') + '> Jadikan pelayanan ini pilihan Unit (asal pasien) di pelayanan lain</label>' : '') + '</div>';
     Swal.fire({ title: 'Setelan ' + esc(code + SEP + u.nama_unit), html: html, showCancelButton: true, confirmButtonText: 'Simpan', cancelButtonText: 'Batal', focusConfirm: false,
-      preConfirm: () => ({ tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked }) })
+      preConfirm: () => { const o = { tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked }; if ($('#us_apakai')) { o.asal_pakai = $('#us_apakai').value; o.asal_pilihan = $('#us_apilih').checked ? 'Ya' : ''; } return o; } })
       .then(async r => {
         if (!r || !r.isConfirmed) return;
         try { const res = await call('saveUnitSetting', code, r.value); applyData(res.data); toast('Setelan tersimpan (' + res.diubah + ' unit)'); renderView(); } catch (e) { showErr(e); }
@@ -1792,9 +1780,9 @@
   }
   function renderFolderBody() {
     const box = $('#lyBody'); if (!box) return;
-    const m = folderModel(), showAct = menuOk('Layanan', 'E') || menuOk('Layanan', 'D'), cols = showAct ? 11 : 10;
+    const m = folderModel(), showAct = menuOk('Layanan', 'E') || menuOk('Layanan', 'D'), cols = showAct ? 10 : 9;
     const shown = m.roots.reduce((s, c) => s + m.byU[c].n, 0), tot = m.roots.reduce((s, c) => s + m.byU[c].tot, 0), all = D.layanan.filter(r => !r._del && inPeng(r.kode_unit)).length;
-    const dataRow = (r, depth) => '<tr' + trCls('', r) + '><td class="dt" style="padding-left:' + (34 + depth * 22) + 'px">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + jenisBadge(r) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
+    const dataRow = (r, depth) => '<tr' + trCls('', r) + '><td class="dt" style="padding-left:' + (34 + depth * 22) + 'px">' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(pelTxt(r)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td class="num">' + lpCell(r.laki) + '</td><td class="num">' + lpCell(r.perempuan) + '</td><td class="num"><strong>' + fmtNum(num(r.jumlah)) + '</strong></td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td>' +
       (showAct ? '<td class="act">' + (r._pend ? pendChip(r) : '<div class="btn-row">' +
         (canEditRow(r) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="Layanan" data-k="' + esc(r.id) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
         (canDelRow(r) ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="Layanan" data-k="' + esc(r.id) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>';
@@ -1805,8 +1793,9 @@
       const pj = PEL_JENIS[c];
       const tingkatAtas = c.split('.').length <= 3;   // modul (N.02), pelayanan (N.02.002); sub jenis (N.02.002.001) tanpa tombol
       const inB = !tingkatAtas ? '' : (inLk(c) ? bt('ly-input', '+ Input Kunjungan') : '') +
+        (pj && routeAllowed('in:' + pj) ? bt('ly-inputj', '+ Input Jenis') : '') +
         (isPelayanan(c) && routeAllowed('lp:kun') ? bt('fd-lapk', '📝 Laporan Kunjungan') : '') +
-        (isAdmin() ? bt('fd-set', '⚙️', 'Atur tampil di form input dan petugas') + (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') : '');
+        (bisaSetelan() ? bt('fd-set', '⚙️', 'Atur tampil di form input, petugas, dan Unit asal') + (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') + (nd.u.asal_pakai === 'Ya' ? ' <span class="badge b-blue">kolom Unit</span>' : '') + (nd.u.asal_pilihan === 'Ya' ? ' <span class="badge b-blue">pilihan Unit asal</span>' : '') : '');
       h += '<tr class="fd-row' + (any ? '' : ' fd-empty') + (fold.hl === c ? ' fd-hl' : '') + '" data-fd="' + esc(c) + '"' + (any ? ' data-act="fd-toggle" data-k="' + esc(c) + '"' : '') + '><td colspan="' + cols + '" style="padding-left:' + (10 + depth * 22) + 'px"><span class="fd-caret">' + (any ? (open ? '▾' : '▸') : '·') + '</span> <span class="fd-ico">' + (open ? '📂' : '📁') + '</span> <strong>' + esc(c + SEP + nd.u.nama_unit) + '</strong> <span class="fd-cnt">(' + fmtNum(nd.n) + ' baris · ' + fmtNum(nd.tot) + ' pasien)</span> ' + inB + '</td></tr>';
       if (!open) return;
       nd.kids.forEach(k => walk(k, depth + 1));
@@ -1816,7 +1805,7 @@
     };
     m.roots.forEach(c => walk(c, 0));
     if (!shown && !m.roots.some(c => m.byU[c].all)) h += '<tr><td colspan="' + cols + '" class="empty">Tidak ada data layanan pada filter ini.</td></tr>';
-    box.innerHTML = '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Unit</th><th>Jenis</th><th>Pemeriksaan</th><th>Jaminan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' + h + '</tbody></table></div>';
+    box.innerHTML = '<div class="table-responsive"><table class="t tidy" id="lyTbl"><thead><tr><th class="dt">Tanggal</th><th>Pelayanan</th><th>Unit</th><th>Pemeriksaan</th><th>Petugas</th><th class="num">L</th><th class="num">P</th><th class="num">Jumlah</th><th>Perujuk</th>' + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' + h + '</tbody></table></div>';
     const info = $('#fdInfo');
     if (info) info.textContent = fmtNum(shown) + ' dari ' + fmtNum(all) + ' data · total ' + fmtNum(tot) + ' pasien · klik folder untuk membuka' + (lfState('folder').from && state.layFrom && lfState('folder').from < D.layananDari ? ' · periode lama dimuat sesuai kebutuhan' : '');
   }
@@ -1831,8 +1820,8 @@
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  const lyCsvRow = r => [r.tanggal, unitTxt(r), jenisLbl(jenisOf(r)), periksaTxt(r), lbl.jaminan(r.jaminan), lbl.petugas(r.kode_petugas), r.laki, r.perempuan, r.jumlah, lbl.perujuk(r.perujuk)];
-  const LY_HEAD = ['Tanggal', 'Unit', 'Jenis Input', 'Pemeriksaan', 'Jaminan', 'Petugas', 'Laki-laki', 'Perempuan', 'Jumlah', 'Perujuk'];
+  const lyCsvRow = r => [r.tanggal, pelTxt(r), unitTxt(r), periksaTxt(r), lbl.petugas(r.kode_petugas), r.laki, r.perempuan, r.jumlah, lbl.perujuk(r.perujuk)];
+  const LY_HEAD = ['Tanggal', 'Pelayanan', 'Unit', 'Pemeriksaan', 'Petugas', 'Laki-laki', 'Perempuan', 'Jumlah', 'Perujuk'];
   async function lyCsv(kind) {
     if (!menuOk(lyMenu(kind), 'C')) { Swal.fire('Tidak diizinkan', 'Akun Anda tidak memiliki hak Cetak pada menu ini.', 'warning'); return; }
     try {
@@ -1922,9 +1911,8 @@
         const all = filteredLayanan(kind).filter(r => !r._pend), rows = permitRows(all, info).slice(0, 5000);
         const skip = all.length - permitRows(all, info).length;
         return kopHtml(info.settings, titleHtml(o.title), metaHtml(scopeText() + (skip ? ' (tidak termasuk ' + skip + ' baris pada unit yang tidak boleh Anda cetak)' : ''), o)) +
-          prTable(['No', 'Tanggal', 'Unit', 'Jenis', 'Pemeriksaan', 'Jaminan', 'Petugas', 'L', 'P', 'Jumlah', 'Perujuk'],
-            rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + esc(jenisLbl(jenisOf(r))) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.jaminan(r.jaminan)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td style="text-align:right">' + lpCell(r.laki) + '</td><td style="text-align:right">' + lpCell(r.perempuan) + '</td><td style="text-align:right">' + fmtNum(num(r.jumlah)) + '</td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td></tr>').concat(
-              ['<tr><td colspan="9" style="text-align:right"><strong>Total</strong></td><td style="text-align:right"><strong>' + fmtNum(total(rows)) + '</strong></td><td></td></tr>']), 'pr-ls') +
+          prTable(['No', 'Tanggal', 'Pelayanan', 'Unit', 'Pemeriksaan', 'Petugas', 'L', 'P', 'Jumlah', 'Perujuk'],
+            rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(pelTxt(r)) + '</td><td>' + esc(unitTxt(r)) + '</td><td>' + esc(periksaTxt(r)) + '</td><td>' + esc(lbl.petugas(r.kode_petugas)) + '</td><td style="text-align:right">' + lpCell(r.laki) + '</td><td style="text-align:right">' + lpCell(r.perempuan) + '</td><td style="text-align:right">' + fmtNum(num(r.jumlah)) + '</td><td>' + esc(lbl.perujuk(r.perujuk)) + '</td></tr>'), 'pr-ls') +
           signsHtml(info.signers, o, info.settings);
       }
     });
@@ -1972,7 +1960,6 @@
       g.children.forEach(c => rowsHtml.push('<tr><td></td><td></td><td>' + esc(c.label) + '</td><td class="num">' + fmtNum(c.total) + '</td><td class="num">' + pct(c.total, g.total) + '</td></tr>'));
     });
     const cs = g2 ? 3 : 2;
-    rowsHtml.push('<tr><td colspan="' + cs + '" style="text-align:right"><strong>Total</strong></td><td class="num"><strong>' + fmtNum(st.grand) + '</strong></td><td class="num">100%</td></tr>');
     const heads = ['No', DIMS[g1].l].concat(g2 ? [DIMS[g2].l] : [], ['Jumlah', g2 ? '% (dalam grup)' : '%']);
     if (print) return prTable(heads, rowsHtml.map(h => h.replace(/ class="num"/g, ' style="text-align:right"')), 'pr-ls');
     return '<div class="table-responsive"><table class="t tidy" style="min-width:520px"><thead><tr>' + heads.map((h, i) => '<th' + (i === 0 || i >= heads.length - 2 ? ' class="num"' : '') + '>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rowsHtml.join('') + '</tbody></table></div>';
@@ -2018,7 +2005,6 @@
       const info = await call('getPrintInfo', 'RekamMedis', '');
       const rows = permitRows(rekapRows(), info), st = rekapStruct(rows, RK.g1, RK.g2), lines = [];
       st.groups.forEach(g => { if (!RK.g2) lines.push([g.label, '', g.total, pct(g.total, st.grand)]); else g.children.forEach(c => lines.push([g.label, c.label, c.total, pct(c.total, g.total)])); });
-      lines.push(['TOTAL', '', st.grand, '100%']);
       downloadCsv('rekap-layanan', [DIMS[RK.g1].l, RK.g2 ? DIMS[RK.g2].l : '', 'Jumlah', '%'], lines);
     } catch (e) { showErr(e); }
   }
@@ -2597,7 +2583,7 @@
         });
       });
     } else if (jen === 'asal') {
-      ASAL_PILIHAN.filter(c => by(D.unit, 'kode_unit', c)).forEach((c, i) => lines.push({ no: i + 1, code: c, name: lbl.unitNama(c), acc: accOf[c] || lkAcc() }));
+      asalAll().forEach((c, i) => lines.push({ no: i + 1, code: c, name: lbl.unitNama(c), acc: accOf[c] || lkAcc() }));
       if (J && accOf['']) lines.push({ no: lines.length + 1, code: '', name: 'Tanpa unit asal', acc: accOf[''] });
     } else {
       Object.keys(accOf).sort((a, b) => lbl.petugas(a || '~').localeCompare(lbl.petugas(b || '~'))).forEach((k, i) => lines.push({ no: i + 1, code: k, name: k ? lbl.petugas(k) : 'Tanpa petugas', acc: accOf[k] }));
@@ -2625,7 +2611,6 @@
   function lkHtml(t, forPrint) {
     const td = (v, i) => '<td' + (i < 2 ? ' style="text-align:center"' : i === 2 ? '' : ' class="num" style="text-align:right"') + '>' + (i < 3 ? esc(v) : lkNum(v)) + '</td>';
     const rows = t.body.map(r => '<tr' + (r.sec ? ' class="lk-sec"' : r.sub ? ' class="lk-sub"' : '') + '>' + r.cells.map((v, i) => td(v, i)).join('') + '</tr>');
-    rows.push('<tr class="lk-tot">' + t.foot.map((v, i) => i < 3 ? '<td><strong>' + esc(v) + '</strong></td>' : '<td class="num" style="text-align:right"><strong>' + lkNum(v) + '</strong></td>').join('') + '</tr>');
     if (forPrint) return prTable(t.heads, rows, 'pr-ls');
     return '<div class="table-responsive"><table class="t tidy lk-tbl"><thead><tr>' + t.heads.map((h, i) => '<th' + (i > 2 ? ' class="num"' : '') + '>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
   }
@@ -2677,7 +2662,7 @@
     try {
       await call('getPrintInfo', 'Layanan', '');
       const rows = [];
-      LK.jenis.forEach((jen, i) => { const t = lkTableData(jen); if (i) rows.push([''], [lkJudul(jen)], t.heads); else rows.push([lkJudul(jen)]); rows.push.apply(rows, t.body.map(r => r.cells).concat([t.foot])); });
+      LK.jenis.forEach((jen, i) => { const t = lkTableData(jen); if (i) rows.push([''], [lkJudul(jen)], t.heads); else rows.push([lkJudul(jen)]); rows.push.apply(rows, t.body.map(r => r.cells)); });
       downloadCsv(LK.src === 'J' ? 'laporan-jenis-' + LK.bk : 'laporan-kunjungan', lkTableData(LK.jenis[0]).heads, rows);
     } catch (e) { showErr(e); }
   }
@@ -2787,6 +2772,7 @@
       case 'fd-all': fdAll(true); break;
       case 'fd-none': fdAll(false); break;
       case 'fd-more': fold.lim[k] = (fold.lim[k] || FD_STEP) + FD_STEP; renderFolderBody(); break;
+      case 'ly-inputj': if (PEL_JENIS[k]) { state.inScopeNext = ''; go('in:' + PEL_JENIS[k]); } break;
       case 'ly-input': fold.inputUnit = k || ''; state.inScopeNext = k || ''; go('in:' + (bidKeyOfUnit(k) || 'kun')); break;
       case 'fd-lapk': LK.pel = [k]; LK.jenis = ['unit']; state.lkKeep = true; go('lp:kun'); break;
       case 'fd-set': unitSetting(k); break;
