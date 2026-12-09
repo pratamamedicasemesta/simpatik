@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 19, NEED_CODE_REV = 14;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 20, NEED_CODE_REV = 15;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -803,9 +803,9 @@
   const PELAYANAN_MODUL = { R: 'N.02.07', Q: 'N.02.08', S: 'N.03.03', P: 'N.03.06' };
   function unitEff(code) {
     const l = PELAYANAN_MODUL[String(code).charAt(0)], ch = unitChain(l && by(D.unit, 'kode_unit', l) ? l : code).slice().reverse();   // akar -> unit
-    let hide = false, pet = [];
-    ch.forEach(c => { const u = by(D.unit, 'kode_unit', c); if (!u) return; if (u.tampil === 'Tidak') hide = true; if (u.petugas_unit) pet = String(u.petugas_unit).split(','); });
-    return { hide: hide, petugas: pet };
+    let hide = false, pet = [], asal = [];
+    ch.forEach(c => { const u = by(D.unit, 'kode_unit', c); if (!u) return; if (u.tampil === 'Tidak') hide = true; if (u.petugas_unit) pet = String(u.petugas_unit).split(','); if (u.asal_daftar) asal = String(u.asal_daftar).split(','); });   // Rev 15: asal = pilihan Unit asal per pelayanan
+    return { hide: hide, petugas: pet, asal: asal };
   }
   const inputUnits = () => unitList().filter(x => unitBolehInput(x.u) && layOk(x.u.kode_unit, 'I') && !unitEff(x.u.kode_unit).hide);
   const inputUnitsB = k => { const b = bidOf(k); return b ? inputUnits().filter(x => rootOfUnit(x.u.kode_unit) === b.mod && (b.k !== 'kun' || inPeng(x.u.kode_unit))) : []; };
@@ -836,7 +836,8 @@
   // Rev 11/16: Unit asal pasien (kolom UNIT pada Input Kunjungan) diatur Admin di Pengorganisasian (asal_pakai / asal_pilihan), tidak lagi tetap di kode
   const asalPerlu = c => { if (!c) return false; let v = ''; unitChain(c).slice().reverse().forEach(x => { const u = by(D.unit, 'kode_unit', x); if (u && u.asal_pakai) v = u.asal_pakai; }); return v === 'Ya'; };
   const asalAll = () => D.unit.filter(u => u.asal_pilihan === 'Ya').sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).map(u => u.kode_unit);
-  const asalOpts = () => asalAll().filter(c => !unitEff(c).hide).map(c => ({ v: c, l: lbl.unitNama(c) }));
+  // Rev 15: pilihan Unit asal mengikuti setelan pelayanan yang sedang diinput (arg = kode unit atau rekaman); kosong = daftar bawaan (asal_pilihan)
+  const asalOpts = arg => { const un = typeof arg === 'string' ? arg : (arg && arg.kode_unit) || '', dft = un ? unitEff(un).asal : []; return (dft.length ? dft.filter(c => by(D.unit, 'kode_unit', c)).sort(natCmp) : asalAll()).filter(c => !unitEff(c).hide).map(c => ({ v: c, l: lbl.unitNama(c) })); };
   // Rev 15: kolom Unit = unit asal pasien (kode + nama); bila tidak ada, pelayanannya. Kolom Pemeriksaan = nama jenis.
   const pelOfUnit = c => unitChain(c).find(x => /^N\.0[23]\.\d{2}$/.test(x)) || '';
   // Rev 16: kolom Pelayanan pada Database/Daftar; data Input Jenis (modul R/Q/S/P) dipetakan ke pelayanannya
@@ -1313,7 +1314,7 @@
   function kRowHtml(pel, it) {
     const sel = (cls, opts, cur, ph, label) => '<select class="form-control ' + cls + '" aria-label="' + label + '">' + selectOptionsHtml(opts, cur, ph) + '</select>';
     const nin = (cls, label, v) => '<td><input type="number" class="form-control ' + cls + '" min="0" max="99999" step="1" inputmode="numeric" value="' + esc(v == null ? '' : v) + '" aria-label="' + label + '" style="min-width:78px"></td>';
-    return '<tr class="ly-row">' + (asalPerlu(pel) ? '<td>' + sel('ly-a', asalOpts(), it.unit_asal, '— Unit —', 'Unit asal') + '</td>' : '') +
+    return '<tr class="ly-row">' + (asalPerlu(pel) ? '<td>' + sel('ly-a', asalOpts(pel), it.unit_asal, '— Unit —', 'Unit asal') + '</td>' : '') +
       '<td>' + sel('ly-u', kJenisOpts(pel), it.kode_unit, '— Jenis Kunjungan —', 'Jenis Kunjungan') + '</td>' +
       '<td>' + sel('ly-g', petugasOpts(it.kode_unit || pel), it.kode_petugas, '— Petugas —', 'Petugas') + '</td>' +
       nin('ly-l', 'Laki-laki', it.laki) + nin('ly-pr', 'Perempuan', it.perempuan) + '<td class="num"><strong class="ly-t">0</strong></td>' +
@@ -1417,7 +1418,7 @@
     const sel = (cls, opts, cur, ph, label) => '<select class="form-control ' + cls + '" aria-label="' + label + '">' + selectOptionsHtml(opts, cur, ph) + '</select>';
     const nin = (cls, label, v) => '<td><input type="number" class="form-control ' + cls + '" min="0" max="99999" step="1" inputmode="numeric" value="' + esc(v == null ? '' : v) + '" aria-label="' + label + '" style="min-width:78px"></td>';
     return '<tr class="ly-row">' +
-      '<td>' + sel('ly-a', asalOpts(), it.unit_asal, '— Unit asal —', 'Unit asal') + '</td>' +
+      '<td>' + sel('ly-a', asalOpts(jMod()), it.unit_asal, '— Unit asal —', 'Unit asal') + '</td>' +
       (l3 ? '<td>' + sel('ly-kat', jKatOpts(), kat, '— Kategori —', 'Kategori') + '</td><td>' + sel('ly-k', kat ? jJenisOpts(kat) : [], it.kode_unit, '— Jenis —', 'Jenis') + '</td>'
           : '<td>' + sel('ly-k', jKatOpts(), it.kode_unit, '— Kategori —', 'Kategori') + '</td>') +
       '<td>' + sel('ly-p', it.kode_unit ? periksaOpts(it.kode_unit) : [], it.kode_periksa, l3 ? '— Sub Jenis —' : '— Jenis —', l3 ? 'Sub Jenis' : 'Jenis') + '</td>' +
@@ -1816,7 +1817,7 @@
   function unitSetting(code) {
     if (!bisaSetelan()) return;
     const u = by(D.unit, 'kode_unit', code); if (!u) return;
-    const cur = u.petugas_unit ? u.petugas_unit.split(',') : [];
+    const cur = u.petugas_unit ? u.petugas_unit.split(',') : [], curA = u.asal_daftar ? u.asal_daftar.split(',') : [];
     const pet = D.petugas.slice().sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas));
     const html = '<div style="text-align:left;font-size:14px">' +
       '<label style="display:block;margin-bottom:10px"><input type="checkbox" id="us_tampil"' + (u.tampil === 'Tidak' ? '' : ' checked') + '> <strong>Tampil di form input</strong></label>' +
@@ -1826,9 +1827,11 @@
       '<label style="display:block;margin-top:10px"><input type="checkbox" id="us_turunan"> Terapkan juga ke semua unit di dalam folder ini</label>' +
       (isPelayanan(code) ? '<hr style="margin:12px 0"><div class="muted" style="margin-bottom:4px">Kolom Unit (asal pasien) pada Input Kunjungan</div>' +
         '<label style="display:block;margin-bottom:6px">Pakai kolom Unit pada pelayanan ini <select id="us_apakai" class="form-control" style="display:inline-block;width:auto;margin-left:6px"><option value=""' + (u.asal_pakai ? '' : ' selected') + '>Ikut folder induk</option><option value="Ya"' + (u.asal_pakai === 'Ya' ? ' selected' : '') + '>Ya</option><option value="Tidak"' + (u.asal_pakai === 'Tidak' ? ' selected' : '') + '>Tidak</option></select></label>' +
-        '<label style="display:block"><input type="checkbox" id="us_apilih"' + (u.asal_pilihan === 'Ya' ? ' checked' : '') + '> Jadikan pelayanan ini pilihan Unit (asal pasien) di pelayanan lain</label>' : '') + '</div>';
+        '<div class="muted" style="margin:8px 0 4px">Pilihan Unit (asal pasien) yang muncul pada pelayanan ini. Kosongkan semua centang = ikut folder induk / daftar bawaan.</div>' +
+        '<div id="us_asal" style="max-height:200px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px">' +
+        D.unit.filter(x => isPelayanan(x.kode_unit)).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).map(x => '<label style="display:block;padding:2px 0"><input type="checkbox" class="us-a" value="' + esc(x.kode_unit) + '"' + (curA.indexOf(x.kode_unit) > -1 ? ' checked' : '') + '> ' + esc(x.nama_unit) + '</label>').join('') + '</div>' : '') + '</div>';
     Swal.fire({ title: 'Setelan ' + esc(code + SEP + u.nama_unit), html: html, showCancelButton: true, confirmButtonText: 'Simpan', cancelButtonText: 'Batal', focusConfirm: false,
-      preConfirm: () => { const o = { tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked }; if ($('#us_apakai')) { o.asal_pakai = $('#us_apakai').value; o.asal_pilihan = $('#us_apilih').checked ? 'Ya' : ''; } return o; } })
+      preConfirm: () => { const o = { tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked }; if ($('#us_apakai')) { o.asal_pakai = $('#us_apakai').value; o.asal_daftar = $$('#us_asal .us-a').filter(x => x.checked).map(x => x.value); } return o; } })
       .then(async r => {
         if (!r || !r.isConfirmed) return;
         try { const res = await call('saveUnitSetting', code, r.value); applyData(res.data); toast('Setelan tersimpan (' + res.diubah + ' unit)'); renderView(); } catch (e) { showErr(e); }
@@ -1853,7 +1856,7 @@
         (c === 'N.03.02' && routeAllowed('rh') ? bt('ly-inputrm', '+ Input Rekam Medis') : '') +
         (c === 'N.03.02' && routeAllowed('lap') ? bt('fd-laprm', '📝 Laporan Rekam Medis') : '') +
         (isPelayanan(c) && routeAllowed('lp:kun') ? bt('fd-lapk', '📝 Laporan Kunjungan') : '') +
-        (bisaSetelan() ? bt('fd-set', '⚙️', 'Atur tampil di form input, petugas, dan Unit asal') + (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') + (nd.u.asal_pakai === 'Ya' ? ' <span class="badge b-blue">kolom Unit</span>' : '') + (nd.u.asal_pilihan === 'Ya' ? ' <span class="badge b-blue">pilihan Unit asal</span>' : '') : '');
+        (bisaSetelan() ? bt('fd-set', '⚙️', 'Atur tampil di form input, petugas, dan Unit asal') + (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') + (nd.u.asal_pakai === 'Ya' ? ' <span class="badge b-blue">kolom Unit</span>' : '') + (nd.u.asal_pilihan === 'Ya' ? ' <span class="badge b-blue">pilihan Unit asal</span>' : '') + (nd.u.asal_daftar ? ' <span class="badge b-blue">pilihan Unit diatur</span>' : '') : '');
       h += '<tr class="fd-row' + (any ? '' : ' fd-empty') + (fold.hl === c ? ' fd-hl' : '') + '" data-fd="' + esc(c) + '"' + (any ? ' data-act="fd-toggle" data-k="' + esc(c) + '"' : '') + '><td colspan="' + cols + '" style="padding-left:' + (10 + depth * 22) + 'px"><span class="fd-caret">' + (any ? (open ? '▾' : '▸') : '·') + '</span> <span class="fd-ico">' + (open ? '📂' : '📁') + '</span> <strong>' + esc(c + SEP + nd.u.nama_unit) + '</strong> <span class="fd-cnt">(' + fmtNum(nd.n) + ' baris · ' + fmtNum(nd.tot) + ' pasien)</span> ' + inB + '</td></tr>';
       if (!open) return;
       nd.kids.forEach(k => walk(k, depth + 1));
