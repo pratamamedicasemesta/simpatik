@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 20, NEED_CODE_REV = 15;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 23, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -510,7 +510,15 @@
   let _ak = { s: null, v: null };
   const myAk = () => { const s = (state.me && state.me.akses) || ''; if (_ak.s !== s || !_ak.v) _ak = { s: s, v: parseAkses(s) }; return _ak.v; };
   const menuOk = (menu, flag) => isAdmin() || (isLimited() && myAk().v === 2 && String(myAk().m[menu] || '').indexOf(flag || 'L') > -1);
-  const unitOk = (code, flag) => isAdmin() || (isLimited() && myAk().v === 2 && !!code && String(myAk().u[code] || '').indexOf(flag || 'L') > -1);
+  // Rev 21: hak pada folder berlaku untuk semua turunannya; modul Input Jenis (R/Q/S/P/V) mengikuti hak pelayanan induknya
+  const PEL_LINK = { R: 'N.02.07', Q: 'N.02.08', S: 'N.03.03', P: 'N.03.06' };
+  const unitOk = (code, flag) => {
+    if (isAdmin()) return true;
+    if (!(isLimited() && myAk().v === 2 && !!code)) return false;
+    flag = flag || 'L';
+    const cands = [String(code)], lk = PEL_LINK[String(code).charAt(0)]; if (lk) cands.push(lk);
+    return cands.some(c => { const parts = c.split('.'); while (parts.length) { if (String(myAk().u[parts.join('.')] || '').indexOf(flag) > -1) return true; parts.pop(); } return false; });
+  };
   const layOk = (code, flag, menu) => menuOk(menu || 'Layanan', flag) && unitOk(code, flag);
   const mpOk = (t, flag) => menuOk(t, flag);   // hak data master per menu
   const unitAuto = u => !!u.kode_induk && LAYANAN_UNIT_ROOTS.some(r => u.kode_unit.indexOf(r + '.') === 0);
@@ -912,7 +920,8 @@
         { n: 'jasa_petugas', l: 'Jasa Petugas (Rp)', t: 'number', min: 0, max: 999999999 },
         { n: 'jasa_tim', l: 'Jasa Tim (Rp)', t: 'number', min: 0, max: 999999999 },
         { n: 'jasa_perusahaan', l: 'Jasa Perusahaan (Rp)', t: 'number', min: 0, max: 999999999 },
-        { n: 'keterangan', l: 'Keterangan', t: 'text', full: 1, hint: 'Contoh: Umum Rp 150.000, BPJS ditanggung paket. Maksimal 300 karakter.' }
+        { n: 'keterangan', l: 'Keterangan', t: 'text', full: 1, hint: 'Contoh: Umum Rp 150.000, BPJS ditanggung paket. Maksimal 300 karakter.' },
+        { n: 'tarif_riwayat', l: 'Riwayat tarif (opsional)', t: 'text', full: 1, hint: 'Tarif berubah per periode? Isi: tanggal-mulai:nominal dipisah titik koma. Contoh: 2026-01-01:50000;2026-07-01:55000. Kosong = selalu memakai Tarif di atas. Laporan memakai tarif yang berlaku pada tanggal data.' }
       ],
       cols: [
         { l: 'Kode', cls: 'kd', v: r => '<strong>' + esc(r.kode_periksa) + '</strong>' },
@@ -988,6 +997,8 @@
     }
   };
   const PMOD = { Tindakan: 'R', Fisioterapi: 'Q', Laboratorium: 'S', Radiologi: 'P', 'Jasa Pelayanan': 'V' };   // menu Master Pemeriksaan per modul (Rev 14)
+  // Rev 23: tarif yang berlaku pada tanggal tertentu (riwayat tarif; kosong = kolom Tarif)
+  const tarifOn = (kp, tgl) => { const p = by(D.pemeriksaan, 'kode_periksa', kp); if (!p) return 0; let v = num(p.tarif); String(p.tarif_riwayat || '').split(';').forEach(x => { const m = x.split(':'); if (m[0] && m[0] <= tgl) v = num(m[1]); }); return v; };
   const rupiah = v => v === '' || v == null ? '' : 'Rp ' + fmtNum(num(v));
   const MASTER_TABLES = ['Unit', 'Pemeriksaan', 'Petugas', 'Jaminan', 'Domisili', 'Pihak'];
 
@@ -1129,7 +1140,7 @@
     grp('Modul', ['Modul', 'Kategori', 'Jenis', 'Sub Jenis'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t] || ICON.Jenis, 'Master ' + t)));
     grp('Master', ['Unit'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t] || '📋', DEFS[t].title))
       .concat(Object.keys(PMOD).filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON.Pemeriksaan, 'Master ' + t)))
-      .concat(['Petugas', 'Jaminan', 'Domisili', 'Pihak'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t] || '📋', DEFS[t].title))));
+      .concat((routeAllowed('m:RM') ? [item('m:RM', ICON.Jaminan, 'Master Rekam Medis')] : []).concat(['Pihak'].filter(t => routeAllowed('m:' + t)).map(t => item('m:' + t, ICON[t] || '📋', DEFS[t].title)))));
     if (isAdmin()) h += sec('Sistem') + item('akun', ICON.akun, 'Manajemen Akun') + item('pengaturan', ICON.pengaturan, 'Pengaturan Cetak');
     if (isLimited() && !any) h += '<div class="nav-sec">Menu</div><div class="muted" style="padding:6px 14px;font-size:12.5px">Belum ada menu yang diaktifkan. Hubungi Admin.</div>';
     return h;
@@ -1151,6 +1162,7 @@
     if (r === 'rm-rekap' || r === 'rm-db') return menuOk('RekamMedis', 'L');
     if (r === 'rh') return menuOk('RekamHarian', 'L');
     if (r === 'lap') return menuOk('RekamHarian', 'L');
+    if (r === 'm:RM') return menuOk('Jaminan', 'L') || menuOk('Domisili', 'L');   // Rev 22: Master Rekam Medis = Jaminan + Domisili
     if (r.indexOf('m:') === 0 && UNIT_LV[r.slice(2)] !== undefined) return menuOk('Unit', 'L');
     if (r.indexOf('m:') === 0) return MASTER_TABLES.indexOf(r.slice(2)) > -1 && menuOk(r.slice(2), 'L');
     return false;
@@ -1183,6 +1195,7 @@
     if (r === 'lap') return ['Laporan Rekam Medis', 'Teks laporan Pendaftaran dan Rekam Medis siap disalin ke WhatsApp'];
     if (r === 'akun') return ['Manajemen Akun', 'Kelola pengguna, role, Atur Akses, dan lihat log aktivitas'];
     if (r === 'pengaturan') return ['Pengaturan Cetak', 'Kop surat, kota, dan penandatangan bawaan'];
+    if (r === 'm:RM') return ['Master Rekam Medis', 'Jaminan dan Domisili pasien · ' + (isAdmin() ? 'Admin dapat menambah, mengubah, dan menghapus' : 'sesuai hak Atur Akses Anda')];
     const t = r.slice(2), d = DEFS[t] || DEFS.Unit;
     return [UNIT_LV[t] !== undefined ? 'Master ' + t : d.title, 'Master — ' + (isAdmin() ? 'Admin dapat menambah, mengubah, dan menghapus' : 'sesuai hak Atur Akses Anda')];
   }
@@ -1207,6 +1220,7 @@
     else if (r === 'rm-rekap') renderRekap();
     else if (r === 'rh') renderRekamHarian();
     else if (r === 'lap') renderLaporan('rm');
+    else if (r === 'm:RM') renderMasterRM();
     else if (r.indexOf('m:') === 0 && PMOD[r.slice(2)]) renderMaster('Pemeriksaan', undefined, r.slice(2));
     else if (r.indexOf('m:') === 0) renderMaster(UNIT_LV[r.slice(2)] !== undefined ? 'Unit' : r.slice(2), UNIT_LV[r.slice(2)]);
     else if (r === 'none') $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Belum ada menu yang diaktifkan untuk akun Anda. Hubungi Admin untuk mengatur Atur Akses.</div></div>';
@@ -1265,6 +1279,15 @@
       return '<div class="panel"><div class="panel-head"><h4>' + title + '</h4><small class="muted">bulan ini</small></div><div class="panel-body">' +
         (arr.length ? '<table class="t"><tbody>' + arr.map(k => '<tr><td>' + esc(lab(k)) + '</td><td style="width:42%"><div style="background:#fef9c3;border-radius:4px;height:10px"><div style="background:var(--primary);height:10px;border-radius:4px;width:' + Math.max(3, Math.round(map[k] * 100 / mx)) + '%"></div></div></td><td style="text-align:right"><strong>' + fmtNum(map[k]) + '</strong></td></tr>').join('') + '</tbody></table>' : '<div class="empty">Belum ada data bulan ini.</div>') + '</div></div>';
     };
+    // Rev 23: pengingat harian - pelayanan yang boleh diinput akun ini tetapi hari ini belum ada datanya
+    function dashBelumInput(all) {
+      const tg = today(), sdh = {};
+      all.forEach(r => { if (!r._del && r.tanggal === tg) { const p = String(r.kode_unit).split('.').slice(0, 3).join('.'); sdh[p] = 1; } });
+      const pel = {}; inputUnits().forEach(x => { const p = x.u.kode_unit.split('.').slice(0, 3).join('.'); if (/^N\.0[23]\.\d{2}$/.test(p) && by(D.unit, 'kode_unit', p)) pel[p] = 1; });
+      const blm = Object.keys(pel).filter(p => !sdh[p] && !/^N\.03\.02$/.test(p)).sort(natCmp);
+      if (!blm.length || !Object.keys(pel).length) return '';
+      return '<div class="panel"><div class="panel-head"><h4>🔔 Belum ada input hari ini</h4></div><div class="panel-body"><div class="btn-row" style="flex-wrap:wrap">' + blm.map(p => '<button class="btn btn-outline btn-sm" data-act="ly-input" data-k="' + esc(p) + '">' + esc(by(D.unit, 'kode_unit', p).nama_unit) + '</button>').join('') + '</div></div></div>';
+    }
     const last = rows.slice().sort((a, b) => String(b.dibuat_pada || '').localeCompare(String(a.dibuat_pada || '')) || b.tanggal.localeCompare(a.tanggal) || String(b.id).localeCompare(String(a.id))).slice(0, 8);
     $('#view').innerHTML =
       (isLimited() && !menuOk('Layanan', 'L') && !menuOk('RekamMedis', 'L') ? '<div class="panel"><div class="panel-body"><div class="muted">Akun Anda belum diberi akses ke data layanan. Hubungi Admin untuk mengatur Atur Akses.</div></div></div>' : '') +
@@ -1274,6 +1297,7 @@
       kpi('a', 'rm-rekap', 'Pendaftaran bulan ini', total(bulan), BULAN[new Date().getMonth()] + ' ' + new Date().getFullYear()) +
       kpi('', 'm:Unit', 'Unit menerima input', D.unit.filter(unitBolehInput).length, 'dari ' + D.unit.length + ' unit') +
       kpi('r', firstRoute('db:'), 'Baris data dimuat', rows.length, 'sejak ' + fmtShort(D.layananDari || '')) + '</div>' +
+      dashBelumInput(rows) +
       (dashRows().length ? dashPelayananHtml() : '') +
       '<div class="two-col">' + top('Per modul', sumBy(bulan, r => unitRoot(r.kode_unit)), lbl.unit) + top('Jaminan', sumBy(bulan, r => r.jaminan), lbl.jaminan) + '</div>' +
       '<div class="two-col">' + top('Pemeriksaan terbanyak', sumBy(bulan, r => r.kode_periksa), lbl.periksa) + top('Unit terbanyak', sumBy(bulan, r => r.kode_unit), lbl.unit) + '</div>' +
@@ -1825,13 +1849,16 @@
       '<div id="us_pet" style="max-height:230px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px">' +
       (pet.length ? pet.map(p => '<label style="display:block;padding:2px 0"><input type="checkbox" class="us-p" value="' + esc(p.kode_petugas) + '"' + (cur.indexOf(p.kode_petugas) > -1 ? ' checked' : '') + '> ' + esc(p.nama_petugas) + (p.jabatan ? ' <span class="muted">— ' + esc(p.jabatan) + '</span>' : '') + '</label>').join('') : '<span class="muted">Belum ada petugas.</span>') + '</div>' +
       '<label style="display:block;margin-top:10px"><input type="checkbox" id="us_turunan"> Terapkan juga ke semua unit di dalam folder ini</label>' +
+      '<hr style="margin:12px 0"><div class="muted" style="margin-bottom:4px">Penanda tangan laporan unit ini (kosong = ikut folder induk / penandatangan bawaan)</div>' +
+      '<select id="us_ttd" class="form-control" style="margin-bottom:6px"><option value="">— Ikut induk —</option>' + pet.map(p => '<option value="' + esc(p.kode_petugas) + '"' + (u.ttd_nip === p.kode_petugas ? ' selected' : '') + '>' + esc(p.nama_petugas) + (p.jabatan ? ' — ' + esc(p.jabatan) : '') + '</option>').join('') + '</select>' +
+      '<input id="us_ttdj" class="form-control" placeholder="Jabatan tercetak (kosong = jabatan petugas)" maxlength="80" value="' + esc(u.ttd_jabatan || '') + '">' +
       (isPelayanan(code) ? '<hr style="margin:12px 0"><div class="muted" style="margin-bottom:4px">Kolom Unit (asal pasien) pada Input Kunjungan</div>' +
         '<label style="display:block;margin-bottom:6px">Pakai kolom Unit pada pelayanan ini <select id="us_apakai" class="form-control" style="display:inline-block;width:auto;margin-left:6px"><option value=""' + (u.asal_pakai ? '' : ' selected') + '>Ikut folder induk</option><option value="Ya"' + (u.asal_pakai === 'Ya' ? ' selected' : '') + '>Ya</option><option value="Tidak"' + (u.asal_pakai === 'Tidak' ? ' selected' : '') + '>Tidak</option></select></label>' +
         '<div class="muted" style="margin:8px 0 4px">Pilihan Unit (asal pasien) yang muncul pada pelayanan ini. Kosongkan semua centang = ikut folder induk / daftar bawaan.</div>' +
         '<div id="us_asal" style="max-height:200px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px">' +
         D.unit.filter(x => isPelayanan(x.kode_unit)).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).map(x => '<label style="display:block;padding:2px 0"><input type="checkbox" class="us-a" value="' + esc(x.kode_unit) + '"' + (curA.indexOf(x.kode_unit) > -1 ? ' checked' : '') + '> ' + esc(x.nama_unit) + '</label>').join('') + '</div>' : '') + '</div>';
     Swal.fire({ title: 'Setelan ' + esc(code + SEP + u.nama_unit), html: html, showCancelButton: true, confirmButtonText: 'Simpan', cancelButtonText: 'Batal', focusConfirm: false,
-      preConfirm: () => { const o = { tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked }; if ($('#us_apakai')) { o.asal_pakai = $('#us_apakai').value; o.asal_daftar = $$('#us_asal .us-a').filter(x => x.checked).map(x => x.value); } return o; } })
+      preConfirm: () => { const o = { tampil: $('#us_tampil').checked ? 'Ya' : 'Tidak', petugas: $$('#us_pet .us-p').filter(x => x.checked).map(x => x.value), turunan: $('#us_turunan').checked, ttd_nip: $('#us_ttd').value, ttd_jabatan: $('#us_ttdj').value.trim() }; if ($('#us_apakai')) { o.asal_pakai = $('#us_apakai').value; o.asal_daftar = $$('#us_asal .us-a').filter(x => x.checked).map(x => x.value); } return o; } })
       .then(async r => {
         if (!r || !r.isConfirmed) return;
         try { const res = await call('saveUnitSetting', code, r.value); applyData(res.data); toast('Setelan tersimpan (' + res.diubah + ' unit)'); renderView(); } catch (e) { showErr(e); }
@@ -1856,7 +1883,7 @@
         (c === 'N.03.02' && routeAllowed('rh') ? bt('ly-inputrm', '+ Input Rekam Medis') : '') +
         (c === 'N.03.02' && routeAllowed('lap') ? bt('fd-laprm', '📝 Laporan Rekam Medis') : '') +
         (isPelayanan(c) && routeAllowed('lp:kun') ? bt('fd-lapk', '📝 Laporan Kunjungan') : '') +
-        (bisaSetelan() ? bt('fd-set', '⚙️', 'Atur tampil di form input, petugas, dan Unit asal') + (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') + (nd.u.asal_pakai === 'Ya' ? ' <span class="badge b-blue">kolom Unit</span>' : '') + (nd.u.asal_pilihan === 'Ya' ? ' <span class="badge b-blue">pilihan Unit asal</span>' : '') + (nd.u.asal_daftar ? ' <span class="badge b-blue">pilihan Unit diatur</span>' : '') : '');
+        (bisaSetelan() ? (nd.u.tampil === 'Tidak' ? ' <span class="badge b-red">disembunyikan</span>' : '') + (nd.u.petugas_unit ? ' <span class="badge b-blue">petugas dibatasi</span>' : '') + (nd.u.asal_pakai === 'Ya' ? ' <span class="badge b-blue">kolom Unit</span>' : '') + (nd.u.asal_pilihan === 'Ya' ? ' <span class="badge b-blue">pilihan Unit asal</span>' : '') + (nd.u.asal_daftar ? ' <span class="badge b-blue">pilihan Unit diatur</span>' : '') : '');
       h += '<tr class="fd-row' + (any ? '' : ' fd-empty') + (fold.hl === c ? ' fd-hl' : '') + '" data-fd="' + esc(c) + '"' + (any ? ' data-act="fd-toggle" data-k="' + esc(c) + '"' : '') + '><td colspan="' + cols + '" style="padding-left:' + (10 + depth * 22) + 'px"><span class="fd-caret">' + (any ? (open ? '▾' : '▸') : '·') + '</span> <span class="fd-ico">' + (open ? '📂' : '📁') + '</span> <strong>' + esc(c + SEP + nd.u.nama_unit) + '</strong> <span class="fd-cnt">(' + fmtNum(nd.n) + ' baris · ' + fmtNum(nd.tot) + ' pasien)</span> ' + inB + '</td></tr>';
       if (!open) return;
       nd.kids.forEach(k => walk(k, depth + 1));
@@ -1942,7 +1969,7 @@
       const btn = e.target.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
-        const info = await call('getPrintInfo', spec.scope, spec.ket());   // server memeriksa hak Cetak
+        const info = await call('getPrintInfo', spec.scope, spec.ket(), spec.unit ? spec.unit() : '');   // server memeriksa hak Cetak
         const html = spec.build(info, o);
         closeModal();
         doPrint(html, spec.orient);
@@ -2086,12 +2113,22 @@
   /* ====================== MASTER (Pengorganisasian, Pemeriksaan, Petugas, Pihak Ketiga) ====================== */
   const MS = {};   // pencarian per master
   const msState = t => MS[t] || (MS[t] = { q: '', page: 1 });
+  // Rev 22: baris tampilan (hanya baca) untuk modul Rekam Medis (U: Domisili) dan Pihak Ketiga (O) pada Master Kategori / Jenis. Pengelolaannya tetap di Master Rekam Medis / Master Pihak Ketiga (satu sumber data).
+  function virtRows(lv) {
+    const out = [];
+    if (lv === 1) out.push({ r: { kode_unit: 'U.04', nama_unit: 'Domisili Pasien', kode_induk: 'U', input_layanan: 'Tidak', _virt: 'm:RM' }, d: 0 });
+    D.domisili.forEach(x => { if (lv === 2) out.push({ r: { kode_unit: x.kode_domisili, nama_unit: x.nama_domisili, kode_induk: 'U.04', input_layanan: 'Tidak', _virt: 'm:RM' }, d: 0 }); });
+    const dep = c => { let n = 0, cur = by(D.pihak, 'kode_pihak', c); while (cur && cur.kode_induk && n < 10) { n++; cur = by(D.pihak, 'kode_pihak', cur.kode_induk); } return n; };
+    D.pihak.forEach(x => { if (dep(x.kode_pihak) === lv - 1) out.push({ r: { kode_unit: x.kode_pihak, nama_unit: x.nama_pihak, kode_induk: x.kode_induk || 'O', input_layanan: 'Tidak', _virt: 'm:Pihak' }, d: 0 }); });
+    return out.sort((a, b) => natCmp(a.r.kode_unit, b.r.kode_unit));
+  }
   function masterRows(t) {
     const def = DEFS[t], S = msState(t), q = String(S.q || '').trim().toLowerCase();
     let list;
     if (def.hier) {
       list = hierList(D[def.dk], def.hier[0], def.hier[1]).map(x => ({ r: x.u, d: x.depth }));
       if (S.lv !== undefined) list = list.filter(x => x.d === S.lv).map(x => ({ r: x.r, d: 0 }));   // menu Modul / Kategori / Jenis
+      if (t === 'Unit' && (S.lv === 1 || S.lv === 2)) list = list.concat(virtRows(S.lv).filter(v => !list.some(x => x.r.kode_unit === v.r.kode_unit))).sort((a, b) => natCmp(a.r.kode_unit, b.r.kode_unit));   // Rev 22: Rekam Medis (U) dan Pihak Ketiga (O) ikut tampil di Master Kategori / Jenis
     } else list = D[def.dk].slice().sort(def.sort || ((a, b) => natCmp(a[def.key], b[def.key]))).map(r => ({ r: r, d: 0 }));
     if (t === 'Pemeriksaan' && S.mod) list = list.filter(x => x.r.kode_unit && rootOfUnit(x.r.kode_unit) === PMOD[S.mod]);   // Master Tindakan / Fisioterapi / Laboratorium / Radiologi / Jasa Pelayanan
     if (q) list = list.filter(x => def.search(x.r).toLowerCase().indexOf(q) > -1);
@@ -2105,10 +2142,19 @@
     $('#view').innerHTML =
       '<div class="panel"><div class="panel-head"><h4>' + def.icon + ' ' + esc(judul) + '</h4><div class="btn-row">' +
       (mpOk(t, 'I') ? '<button class="btn btn-primary btn-sm" data-act="add" data-t="' + t + '"' + (lv !== undefined ? ' data-lv="' + lv + '"' : '') + '>+ Tambah' + (lv !== undefined ? ' ' + UNIT_LV_NAMA[lv] : '') + '</button>' : '') +
+      (mod && mpOk('Unit', 'I') ? '<button class="btn btn-outline btn-sm" data-act="add" data-t="Unit" data-lv="2" title="Jenis (kelompok) baru untuk ' + esc(mod) + ', tanpa pindah menu">+ Tambah Jenis</button>' : '') +
       (mpOk(t, 'C') ? '<button class="btn btn-outline btn-sm" data-act="m-csv" data-t="' + t + '">⬇️ CSV</button><button class="btn btn-outline btn-sm" data-act="m-print" data-t="' + t + '">🖨️ Cetak Daftar</button>' : '') +
       '</div></div><div class="panel-body"><div class="filters"><div class="fg"><label for="ms_q">Cari</label><input id="ms_q" class="form-control" placeholder="Ketik untuk mencari…" value="' + esc(S.q) + '" autocomplete="off"></div></div><div id="mTable"></div></div></div>';
     $('#ms_q').addEventListener('input', e => { S.q = e.target.value; S.page = 1; renderMasterBody(t); });
     renderMasterBody(t);
+  }
+  // Rev 22: Master Rekam Medis = Jaminan + Domisili dalam satu menu
+  function renderMasterRM() {
+    const tabs = ['Jaminan', 'Domisili'].filter(t => mpOk(t, 'L'));
+    if (!tabs.length) { $('#view').innerHTML = '<div class="panel"><div class="panel-body empty">Tidak ada akses.</div></div>'; return; }
+    if (tabs.indexOf(state.rmTab) < 0) state.rmTab = tabs[0];
+    renderMaster(state.rmTab);
+    $('#view').insertAdjacentHTML('afterbegin', '<div class="btn-row" style="margin-bottom:10px">' + tabs.map(t => '<button class="btn ' + (t === state.rmTab ? 'btn-primary' : 'btn-outline') + ' btn-sm" data-act="rm-tab" data-k="' + t + '">' + DEFS[t].icon + ' ' + DEFS[t].title + '</button>').join('') + '</div>');
   }
   function renderMasterBody(t) {
     const box = $('#mTable'); if (!box) return;
@@ -2119,7 +2165,8 @@
     box.innerHTML =
       '<div class="table-responsive"><table class="t tidy"><thead><tr>' + def.cols.map(c => '<th' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + esc(c.l) + '</th>').join('') + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
       (view.length ? view.map(x => '<tr' + trCls('', x.r) + '>' + def.cols.map(c => '<td' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + c.v(x.r, x.d) + '</td>').join('') +
-        (showAct ? '<td class="act">' + (x.r._pend ? pendChip(x.r) : '<div class="btn-row">' +
+        (showAct ? '<td class="act">' + (x.r._pend ? pendChip(x.r) : x.r._virt ? '<button class="btn btn-outline btn-sm" data-act="go-m" data-k="' + esc(x.r._virt) + '">Kelola di ' + (x.r._virt === 'm:RM' ? 'Master Rekam Medis' : 'Master Pihak Ketiga') + '</button>' : '<div class="btn-row">' +
+          (t === 'Unit' && bisaSetelan() && /^N\.0[23](\.|$)/.test(x.r.kode_unit) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="fd-set" data-k="' + esc(x.r.kode_unit) + '" title="Setelan: tampil di form, petugas, Unit asal, TTD" aria-label="Setelan">⚙️</button>' : '') +
           (mpOk(t, 'E') ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="' + t + '" data-k="' + esc(x.r[def.key]) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
           (mpOk(t, 'D') ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="' + t + '" data-k="' + esc(x.r[def.key]) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
         : '<tr><td colspan="' + (def.cols.length + (showAct ? 1 : 0)) + '" class="empty">Belum ada data.</td></tr>') + '</tbody></table></div>' +
@@ -2209,6 +2256,7 @@
       '<div class="fg"><label for="u_nama">Nama *</label><input id="u_nama" class="form-control" required value="' + v('nama') + '" autocomplete="off"></div>' +
       '<div class="fg"><label for="u_role">Role *</label><select id="u_role" class="form-control">' + ['Admin', 'Staf', 'Member', 'Unit'].map(r => '<option' + ((u ? u.role : 'Staf') === r ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div>' +
       '<div class="fg"><label for="u_pw">' + (u ? 'Password Baru (kosongkan bila tidak diganti)' : 'Password * (min. 6 karakter)') + '</label><input id="u_pw" type="password" class="form-control" autocomplete="new-password"' + (u ? '' : ' required') + '></div>' +
+      '<div class="fg full"><label style="display:block"><input type="checkbox" id="u_tl"' + (u && u.tanpa_login === 'Ya' ? ' checked' : '') + '> Tanpa login (hanya sebagai petugas / penanda tangan, tidak bisa masuk aplikasi)</label></div>' +
       '<div class="fg"><label for="u_nik">NIK Karyawan</label><input id="u_nik" class="form-control" value="' + v('nik') + '" autocomplete="off"></div>' +
       '<div class="fg"><label for="u_jabatan">Jabatan</label><input id="u_jabatan" class="form-control" value="' + v('jabatan') + '" autocomplete="off"></div>' +
       '<div class="fg"><label for="u_ktp">NIK Kependudukan (16 digit)</label><input id="u_ktp" class="form-control" inputmode="numeric" value="' + v('nik_ktp') + '" autocomplete="off"></div>' +
@@ -2223,11 +2271,12 @@
     $('#u_ttdDel').addEventListener('click', () => { ttd = ''; ttdChanged = true; $('#u_ttdPrev').hidden = true; $('#u_ttdDel').hidden = true; $('#u_ttd').value = ''; });
     $('#frmUser').addEventListener('submit', async e => {
       e.preventDefault();
-      const rec = { username: $('#u_username').value.trim().toLowerCase(), nama: $('#u_nama').value.trim(), role: $('#u_role').value, password: $('#u_pw').value,
+      const rec = { username: $('#u_username').value.trim().toLowerCase(), nama: $('#u_nama').value.trim(), role: $('#u_role').value, password: $('#u_pw').value, tanpa_login: $('#u_tl').checked,
         nik: $('#u_nik').value.trim(), jabatan: $('#u_jabatan').value.trim(), nik_ktp: $('#u_ktp').value.trim(), no_hp: $('#u_hp').value.trim() };
       if (u) rec.username_lama = u.username;
       if (ttdChanged) rec.ttd = ttd;
       if (!rec.username || !rec.nama) { Swal.fire('Belum lengkap', 'Username dan Nama wajib diisi.', 'warning'); return; }
+      if (rec.tanpa_login && !rec.nik) { Swal.fire('Belum lengkap', 'Akun tanpa login wajib punya NIK Karyawan (dipakai sebagai kode petugas).', 'warning'); return; }
       const btn = e.target.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
@@ -2344,6 +2393,7 @@
       '<div style="margin-bottom:14px;display:flex;gap:14px;align-items:center"><img src="' + LOGO + '" alt="Logo" style="height:56px"><small class="muted">Logo kop surat tertanam di aplikasi dan dipakai pada semua cetakan. Untuk mengganti logo, ganti data gambar pada <code>Index.html</code>.</small></div>' +
       '<form id="frmSt"><div class="form-grid">' +
       inp('nama_klinik', 'Nama Klinik (kop)', true) + inp('alamat', 'Alamat (kop)', true) + inp('kota', 'Kota (untuk tanggal tanda tangan)', false, 'mis. Jakarta') + inp('telp', 'Telepon (kop)') +
+      '<div class="fg full"><strong>Tutup periode</strong><small>Data layanan sampai tanggal ini terkunci: hanya Admin yang dapat menambah, mengubah, atau menghapusnya. Kosongkan bila tidak ada periode yang ditutup.</small></div>' + inp('tutup_sampai', 'Tutup sampai tanggal (tahun-bulan-tanggal)', false, 'mis. 2026-12-31') +
       '<div class="fg full"><strong>Penandatangan 1 (blok kiri)</strong></div>' +
       sel('ttd1_nama', 'Nama (pilih dari karyawan)') + inp('ttd1_jabatan', 'Jabatan') + inp('ttd1_nip', 'NIK Karyawan (otomatis)', true) +
       '<div class="fg full"><strong>Penandatangan 2 (blok kanan, bersama kota &amp; tanggal)</strong><small>Pada cetakan, blok kanan memakai akun yang mencetak (nama, NIK, dan TTD akun itu).</small></div>' +
@@ -2361,7 +2411,7 @@
     $('#frmSt').addEventListener('submit', async e => {
       e.preventDefault();
       const o = {};
-      ['nama_klinik', 'alamat', 'kota', 'telp', 'ttd1_nama', 'ttd1_jabatan', 'ttd1_nip', 'ttd2_nama', 'ttd2_jabatan', 'ttd2_nip'].forEach(k => { o[k] = $('#st_' + k).value.trim(); });
+      ['tutup_sampai', 'nama_klinik', 'alamat', 'kota', 'telp', 'ttd1_nama', 'ttd1_jabatan', 'ttd1_nip', 'ttd2_nama', 'ttd2_jabatan', 'ttd2_nip'].forEach(k => { o[k] = $('#st_' + k).value.trim(); });
       const btn = e.target.querySelector('button[type=submit]');
       btn.disabled = true;
       try { const res = await call('saveSettings', o); applyData(res.data); toast('Pengaturan tersimpan'); renderView(); }
@@ -2603,9 +2653,9 @@
   // Rev 18: filter Laporan Jenis. Kategori (tingkat 2) dan Jenis (tingkat 3, hanya Tindakan / Laboratorium / Jasa Pelayanan); kosong = semua
   const lkKatOk = kode => { const ch = unitChain(kode), kat = ch.length >= 3 ? ch[ch.length - 2] : ch[0]; return (!LK.fk.length || LK.fk.indexOf(kat) > -1) && (!LK.fj.length || ch.length < 3 || LK.fj.indexOf(kode) > -1); };
   const lkNoLP = () => LK.src === 'J' && (bidOf(LK.bk) || {}).mod === 'V';   // Jasa Pelayanan: hanya jumlah
-  const lkAcc = () => ({ c: {}, l: 0, p: 0, t: 0 });
-  const lkAdd = (a, col, r) => { const j = num(r.jumlah); if (col !== null) a.c[col] = (a.c[col] || 0) + j; a.l += num(r.laki); a.p += num(r.perempuan); a.t += j; };
-  const lkSum = list => { const s = lkAcc(); list.forEach(a => { Object.keys(a.c).forEach(k => { s.c[k] = (s.c[k] || 0) + a.c[k]; }); s.l += a.l; s.p += a.p; s.t += a.t; }); return s; };
+  const lkAcc = () => ({ c: {}, l: 0, p: 0, t: 0, n: 0 });
+  const lkAdd = (a, col, r) => { const j = num(r.jumlah); if (col !== null) a.c[col] = (a.c[col] || 0) + j; a.l += num(r.laki); a.p += num(r.perempuan); a.t += j; if (rootOfUnit(r.kode_unit) === 'V') a.n += j * tarifOn(r.kode_periksa, r.tanggal); };   // Rev 23: nominal Jasa = jumlah x tarif berlaku
+  const lkSum = list => { const s = lkAcc(); list.forEach(a => { Object.keys(a.c).forEach(k => { s.c[k] = (s.c[k] || 0) + a.c[k]; }); s.l += a.l; s.p += a.p; s.t += a.t; s.n += a.n; }); return s; };
   const lkSecNo = i => i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
   const lkPelayananUnit = () => LK.src === 'J' ? (Object.keys(PEL_JENIS).find(c => PEL_JENIS[c] === LK.bk) || '') : LK.pel;
   // Susun baris laporan: [{sec, no, code, name, acc}] (+ baris rincian {sub} untuk laporan dirinci)
@@ -2613,7 +2663,7 @@
     const per = lkPeriod(), vis = visibleUnits(), J = LK.src === 'J', bd = J ? bidOf(LK.bk) : null, detail = jen === 'jpet' || jen === 'jruj';
     const pels = (LK.pel || []).slice().sort(natCmp);
     const pelDs = !J && pels.length ? pels.reduce((m, c) => Object.assign(m, descendants(c)), {}) : null;
-    const inSrc = r => J ? (!!bd && jenisOf(r) === 'P' && rootOfUnit(r.kode_unit) === bd.mod && lkKatOk(r.kode_unit)) : (inPeng(r.kode_unit) && (!pelDs || pelDs[r.kode_unit]));
+    const inSrc = r => J ? (!!bd && jenisOf(r) === 'P' && rootOfUnit(r.kode_unit) === bd.mod && lkKatOk(r.kode_unit)) : ((inPeng(r.kode_unit) && (!pelDs || pelDs[r.kode_unit])) || (jen === 'plap' && jenisOf(r) === 'P' && rootOfUnit(r.kode_unit) === 'V'));   // Rev 23: laporan satu petugas juga memuat Jasa Pelayanan
     const rows = D.layanan.filter(r => !r._del && inSrc(r) && (jen !== 'plap' || (LK.pg && r.kode_petugas === LK.pg)) && r.tanggal >= per.from && r.tanggal <= per.to && (isAdmin() || vis[r.kode_unit]));
     const accOf = {}, det = {}, get = k => accOf[k] || (accOf[k] = lkAcc());
     const itemKey = r => J ? r.kode_periksa : r.kode_unit;
@@ -2641,6 +2691,7 @@
           if (plain.length) secs.push({ u: by(D.unit, 'kode_unit', p), list: plain });
         });
       }
+      if (jen === 'plap' && !J) D.unit.filter(u => rootOfUnit(u.kode_unit) === 'V' && u.kode_unit.split('.').length === 2 && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).forEach(k => { const ls = D.unit.filter(u => u.kode_induk === k.kode_unit && vis[u.kode_unit]).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)); if (ls.length) secs.push({ u: k, list: ls }); });
       secs.forEach((s, i) => {
         const items = s.list.filter(Boolean).map((u, j) => ({ no: j + 1, code: u.kode_unit, name: u.nama_unit, acc: accOf[u.kode_unit] || lkAcc() }));
         lines.push({ sec: lkSecNo(i), code: s.u.kode_unit, name: s.u.nama_unit, acc: lkSum(items.map(x => x.acc)) });
@@ -2670,9 +2721,9 @@
   const lkNum = n => n ? fmtNum(n) : '-';
   function lkTableData(jen) {
     const m = lkBuild(jen), cols = m.per.cols;
-    const noLP = lkNoLP();
-    const heads = ['NO', 'KODE', lkHead(jen)].concat(cols.map(c => c.l), noLP ? ['TOTAL'] : ['L', 'P', 'TOTAL']);
-    const val = a => cols.map(c => a.c[c.k] || 0).concat(noLP ? [a.t] : [a.l, a.p, a.t]);
+    const noLP = lkNoLP(), nom = noLP || (jen === 'plap' && LK.src !== 'J');   // Rev 23: kolom Nominal (Rp) untuk Jasa Pelayanan dan laporan satu petugas (L18)
+    const heads = ['NO', 'KODE', lkHead(jen)].concat(cols.map(c => c.l), noLP ? ['TOTAL'] : ['L', 'P', 'TOTAL'], nom ? ['NOMINAL (Rp)'] : []);
+    const val = a => cols.map(c => a.c[c.k] || 0).concat(noLP ? [a.t] : [a.l, a.p, a.t], nom ? [a.n] : []);
     const body = m.lines.map(x => ({ sec: !!x.sec, sub: !!x.sub, cells: [x.sec || x.no || '', x.sub ? '' : jen === 'petugas' || !x.code ? x.code : kodePendek(x.code), x.name].concat(val(x.acc)) }));
     const foot = ['', '', 'JUMLAH'].concat(val(m.all));
     return { heads: heads, body: body, foot: foot, per: m.per, nCols: cols.length };
@@ -2751,7 +2802,7 @@
   }
   function lkPrint() {
     openPrintDlg({
-      scope: 'Layanan', orient: 'landscape', title: lkJudul(LK.jenis[0]), ket: () => (LK.src === 'J' ? 'laporan jenis ' + LK.bk : 'laporan kunjungan') + ' (' + lkPeriod().teks + ')',
+      scope: 'Layanan', unit: () => (LK.pel && LK.pel.length === 1 ? LK.pel[0] : ''), orient: 'landscape', title: lkJudul(LK.jenis[0]), ket: () => (LK.src === 'J' ? 'laporan jenis ' + LK.bk : 'laporan kunjungan') + ' (' + lkPeriod().teks + ')',
       build: (info, o) => {
         return LK.jenis.filter(jen => jen !== 'plap' || LK.pg).map((jen, i) => { const t = lkTableData(jen); return '<div class="pr-page">' + kopHtml(info.settings, titleHtml(LK.jenis.length > 1 || !o.title ? lkJudul(jen) : o.title), metaHtml(t.per.teks, o)) + lkHtml(t, true) + signsHtml(info.signers, o, info.settings) + '</div>'; }).join('');
       }
@@ -2861,6 +2912,8 @@
       case 'ly-input': fold.inputUnit = k || ''; state.inScopeNext = k || ''; go('in:' + (bidKeyOfUnit(k) || 'kun')); break;
       case 'fd-lapk': LK.pel = [k]; LK.jenis = ['unit']; state.lkKeep = true; go('lp:kun'); break;
       case 'fd-set': unitSetting(k); break;
+      case 'go-m': go(k); break;
+      case 'rm-tab': state.rmTab = k; renderMasterRM(); break;
       case 'ly-add': case 'ly-del': case 'ly-reset': lyAct(a, b); break;
       case 'ly-page': lfState(k).page = +b.dataset.p; renderLayananBody(k); break;
       case 'lf-reset': LF[k] = null; renderLayananPage(k); if (k === 'folder') refreshNav(); break;
