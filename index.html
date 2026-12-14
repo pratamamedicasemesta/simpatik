@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 23, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 24, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -2298,14 +2298,17 @@
     const u = D.users.find(x => x.username === username);
     if (!u || u.role === 'Admin') return;
     const a = parseAkses(u.akses);
-    const units = unitList();
+    // Rev 24: daftar unit hanya sampai jenis pelayanan (maks. 3 bagian kode, mis. N.02.07 / R.01.01); hak pada folder berlaku ke semua isinya
+    const units = unitList().filter(x => x.u.kode_unit.split('.').length <= 3);
+    const hid = Object.keys(a.u || {}).filter(k => k.split('.').length > 3);
     $('#modal').classList.add('ak-wide');
     const box = (g, k, f, allowed) => '<td class="ck">' + (allowed.indexOf(f) > -1 ? '<input type="checkbox" data-g="' + g + '" data-k="' + esc(k) + '" data-f="' + f + '"' + (String((g === 'm' ? a.m : a.u)[k] || '').indexOf(f) > -1 ? ' checked' : '') + ' aria-label="' + esc(FLAG_NAMA[f] + ' ' + k) + '">' : '<span class="muted">–</span>') + '</td>';
-    const head = (g, first) => '<thead><tr><th>' + first + '</th>' + FLAG_URUT.map(f => '<th class="ck">' + FLAG_NAMA[f] + '<br><button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="1">Semua</button> · <button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="0">Kosong</button></th>').join('') + (g === 'u' ? '<th class="ck">Turunan</th>' : '') + '</tr></thead>';
+    const head = (g, first) => '<thead><tr><th>' + first + '</th>' + FLAG_URUT.map(f => '<th class="ck">' + FLAG_NAMA[f] + '<br><button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="1">Semua</button> · <button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="0">Kosong</button></th>').join('') + '</tr></thead>';
     const menuTbl = '<table class="t akses-tbl">' + head('m', 'Menu') + '<tbody>' + Object.keys(MENU_FLAGS).map(k => '<tr><td><strong>' + esc(MENU_NAMA[k]) + '</strong></td>' + FLAG_URUT.map(f => box('m', k, f, MENU_FLAGS[k])).join('') + '</tr>').join('') + '</tbody></table>';
-    const unitTbl = '<table class="t akses-tbl">' + head('u', 'Unit / Folder') + '<tbody>' + units.map(x => '<tr><td>' + '<span style="padding-left:' + (x.depth * 16) + 'px">' + esc(x.u.kode_unit + SEP + x.u.nama_unit) + '</span></td>' + FLAG_URUT.map(f => box('u', x.u.kode_unit, f, 'LICED')).join('') + '<td class="ck"><button type="button" class="link-sm" data-act="ak-kids" data-k="' + esc(x.u.kode_unit) + '" title="Salin centangan baris ini ke semua sub-unit">↓ salin</button></td></tr>').join('') + '</tbody></table>';
+    const unitTbl = '<table class="t akses-tbl">' + head('u', 'Unit / Folder') + '<tbody>' + units.map(x => '<tr><td>' + '<span style="padding-left:' + (x.depth * 16) + 'px">' + esc(x.u.kode_unit + SEP + x.u.nama_unit) + '</span></td>' + FLAG_URUT.map(f => box('u', x.u.kode_unit, f, 'LICED')).join('') + '</tr>').join('') + '</tbody></table>';
     openModal('Atur Akses — ' + u.username + ' (' + u.nama + ')',
-      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input (Kunjungan, Tindakan, dst.), Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu (per folder, tidak otomatis ke sub-unit; pakai tombol "↓ salin").</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
+      '<form id="frmAk"><div class="ak-ring"><div class="ak-h">Cara kerja</div><ul><li><b>Menu</b>: hak atas menu itu. Contoh Layanan: Lihat = melihat Data Layanan, Tambah = Input (Kunjungan, Tindakan, dst.), Ubah/Hapus = mengubah/menghapus baris.</li><li><b>Unit / Folder</b>: hak atas data layanan di unit itu. Hak pada sebuah folder otomatis berlaku untuk <b>semua isinya</b> (sub-unit, jenis, dan pemeriksaan), termasuk yang dibuat kemudian.</li><li>Hak atas data layanan = hak <b>Menu</b> DAN hak <b>Unit</b>. Mencentang selain Lihat otomatis mencentang Lihat.</li></ul></div>' +
+      (hid.length ? '<div class="ak-ring" style="border-color:#f59e0b"><div class="ak-h">⚠️ Ada ' + hid.length + ' hak tingkat sub yang tersembunyi</div><div>Hak itu tetap berlaku. Centang foldernya untuk menggantinya, lalu centang di bawah untuk menghapus hak tersembunyi.</div><label style="display:block;margin-top:4px"><input type="checkbox" id="ak_clr"> Hapus hak tingkat sub yang tersembunyi saat disimpan</label></div>' : '') +
       '<div class="akses-scroll"><details class="ak-sec" open><summary>Menu <span class="ak-cnt" id="akCm">0</span></summary><div class="ak-body">' + menuTbl + '</div></details>' +
       '<details class="ak-sec" open><summary>Unit / Folder <span class="ak-cnt" id="akCu">0</span></summary><div class="ak-body"><div class="ak-tools"><button type="button" class="link-sm" data-act="ak-all" data-v="1">Centang semua</button><button type="button" class="link-sm" data-act="ak-all" data-v="0">Kosongkan semua</button></div>' + unitTbl + '</div></details></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-outline" data-act="close-modal">Batal</button><button type="submit" class="btn btn-primary">💾 Simpan Akses</button></div></form>');
@@ -2328,6 +2331,7 @@
       e.preventDefault();
       const out = { m: {}, u: {} };
       $$('input[data-g]:checked', form).forEach(c => { out[c.dataset.g][c.dataset.k] = (out[c.dataset.g][c.dataset.k] || '') + c.dataset.f; });
+      if (!($('#ak_clr') && $('#ak_clr').checked)) hid.forEach(k => { if (!out.u[k]) out.u[k] = a.u[k]; });   // hak tersembunyi tetap dipertahankan
       const btn = e.target.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
