@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 27, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 28, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -2299,9 +2299,10 @@
     const u = D.users.find(x => x.username === username);
     if (!u || u.role === 'Admin') return;
     const a = parseAkses(u.akses);
-    // Rev 25: daftar unit hanya sampai kategori (maks. 2 bagian kode: modul N / kategori N.02); hak pada folder berlaku ke semua isinya (jenis, sub-jenis, pemeriksaan)
-    const units = unitList().filter(x => x.u.kode_unit.split('.').length <= 2);
-    const hid = Object.keys(a.u || {}).filter(k => k.split('.').length > 2);
+    // Rev 25/28: daftar unit hanya sampai kategori (modul N / kategori R.01); khusus N.02 dan N.03 sampai unit pelayanan (N.02.07); N.01 tidak tampil; hak pada folder berlaku ke semua isinya (jenis, sub-jenis, pemeriksaan)
+    const tampilAk = c => { const n = c.split('.').length; if (/^N\.01(\.|$)/.test(c)) return false; return /^N\.0[23](\.|$)/.test(c) ? n <= 3 : n <= 2; };   // Rev 28: modul sampai kategori; N.02/N.03 sampai unit pelayanan; N.01 tidak ditampilkan
+    const units = unitList().filter(x => tampilAk(x.u.kode_unit));
+    const hid = Object.keys(a.u || {}).filter(k => !tampilAk(k));
     $('#modal').classList.add('ak-wide');
     const box = (g, k, f, allowed) => '<td class="ck">' + (allowed.indexOf(f) > -1 ? '<input type="checkbox" data-g="' + g + '" data-k="' + esc(k) + '" data-f="' + f + '"' + (String((g === 'm' ? a.m : a.u)[k] || '').indexOf(f) > -1 ? ' checked' : '') + ' aria-label="' + esc(FLAG_NAMA[f] + ' ' + k) + '">' : '<span class="muted">–</span>') + '</td>';
     const head = (g, first) => '<thead><tr><th>' + first + '</th>' + FLAG_URUT.map(f => '<th class="ck">' + FLAG_NAMA[f] + '<br><button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="1">Semua</button> · <button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="0">Kosong</button></th>').join('') + '</tr></thead>';
