@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 26, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 27, NEED_CODE_REV = 17;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -2750,7 +2750,7 @@
     const vis = visibleUnits();
     const sc = J ? '' : (state.lkScope || '');   // Rev 26: dibuka dari folder -> hanya pelayanan di folder itu
     const pelList = J ? [] : D.unit.filter(u => isPelayanan(u.kode_unit) && vis[u.kode_unit] && (!sc || u.kode_unit.indexOf(sc + '.') === 0)).sort((a, b) => natCmp(a.kode_unit, b.kode_unit)).map(u => ({ v: u.kode_unit, l: u.nama_unit }));
-    if (sc) LK.pel = LK.pel.filter(v => pelList.some(x => x.v === v)); if (sc && !LK.pel.length) LK.pel = pelList.map(x => x.v);   // dari folder: kosong = semua pelayanan di folder itu
+    if (sc) { LK.pel = LK.pel.filter(v => pelList.some(x => x.v === v)).slice(0, 1); if (!LK.pel.length && pelList.length) LK.pel = [pelList[0].v]; }   // Rev 26b: dari folder = tepat satu pelayanan
     const ck = (cls, list, cur) => list.map(x => '<label class="lk-ck"><input type="checkbox" class="' + cls + '" value="' + esc(x.v) + '"' + (cur.indexOf(x.v) > -1 ? ' checked' : '') + '> ' + esc(x.l) + '</label>').join('');
     // Rev 18: Laporan Jenis: filter Kategori; filter Jenis hanya muncul setelah Kategori dipilih (Tindakan, Laboratorium, Jasa Pelayanan)
     const l3 = J && modul3(bd.mod), hasP = u => D.pemeriksaan.some(p => p.kode_unit === u.kode_unit);
@@ -2761,7 +2761,7 @@
     const katSel = !J ? '' : '<div class="fg full"><label>Kategori <small class="muted">(boleh lebih dari satu; kosong = semua)</small></label><div class="lk-cks" id="lk_kat">' + ck('lk-ckk', katList, LK.fk) + '</div></div>' +
       (jenList.length ? '<div class="fg full"><label>Jenis <small class="muted">(boleh lebih dari satu; kosong = semua jenis pada kategori terpilih)</small></label><div class="lk-cks" id="lk_jen">' + ck('lk-ckn', jenList, LK.fj) + '</div></div>' : '');
     const pegSel = !J && LK.jenis.indexOf('plap') > -1 ? '<div class="fg full"><label for="lk_pg">Petugas <small class="muted">(untuk Laporan satu petugas)</small></label><select id="lk_pg" class="form-control">' + selectOptionsHtml(D.petugas.slice().sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas)).map(x => ({ v: x.kode_petugas, l: x.nama_petugas })), LK.pg, '— Pilih petugas —') + '</select></div>' : '';
-    const pelSel = J ? katSel : '<div class="fg full"><label>Pelayanan <small class="muted">' + (sc ? '(folder ' + esc(sc) + ' saja · boleh lebih dari satu)' : '(boleh lebih dari satu; kosong = semua)') + '</small></label><div class="lk-cks" id="lk_pel">' + ck('lk-ckp', pelList, LK.pel) + '</div></div>' + pegSel;
+    const pelSel = J ? katSel : '<div class="fg full"><label>Pelayanan <small class="muted">' + (sc ? '(folder ' + esc(sc) + ' saja · pilih satu)' : '(boleh lebih dari satu; kosong = semua)') + '</small></label><div class="lk-cks" id="lk_pel">' + ck('lk-ckp', pelList, LK.pel) + '</div></div>' + pegSel;
     $('#view').innerHTML =
       '<div class="panel"><div class="panel-head"><h4>📝 Laporan ' + (J ? 'Jenis ' + esc(bd.judul) : 'Kunjungan') + '</h4><div class="btn-row">' +
       (menuOk('Layanan', 'C') ? '<button class="btn btn-outline btn-sm" data-lk="csv">⬇️ CSV</button><button class="btn btn-outline btn-sm" data-lk="print">🖨️ Cetak</button>' : '') + '</div></div><div class="panel-body">' +
@@ -2779,8 +2779,8 @@
       if (id === 'lk_kat') { LK.fk = pickCk('lk-ckk'); LK.fj = []; } else LK.fj = pickCk('lk-ckn');
       renderLapKunjungan();   // daftar Jenis mengikuti Kategori terpilih
     }); });
-    ['lk_pel', 'lk_jenis'].forEach(id => { const el = $('#' + id); if (!el) return; el.addEventListener('change', () => {
-      if (id === 'lk_pel') { LK.pel = pickCk('lk-ckp'); if (state.lkScope && !LK.pel.length) { $$('.lk-ckp').forEach(x => { x.checked = true; }); LK.pel = pickCk('lk-ckp'); } } else { LK.jenis = pickCk('lk-ckj'); if (!LK.jenis.length) { LK.jenis = ['unit']; $$('.lk-ckj').forEach(x => { x.checked = x.value === 'unit'; }); } renderLapKunjungan(); return; }
+    ['lk_pel', 'lk_jenis'].forEach(id => { const el = $('#' + id); if (!el) return; el.addEventListener('change', ev => {
+      if (id === 'lk_pel') { if (state.lkScope) { const t = $$('.lk-ckp').find(x => x === ev.target) || null; $$('.lk-ckp').forEach(x => { x.checked = t ? x === t : x.checked; }); if (t) t.checked = true; } LK.pel = pickCk('lk-ckp'); } else { LK.jenis = pickCk('lk-ckj'); if (!LK.jenis.length) { LK.jenis = ['unit']; $$('.lk-ckj').forEach(x => { x.checked = x.value === 'unit'; }); } renderLapKunjungan(); return; }
       refresh();
     }); });
     { const el = $('#lk_pg'); if (el) el.addEventListener('change', () => { LK.pg = el.value; refresh(); }); }
@@ -2920,7 +2920,7 @@
       case 'fd-lapk': {   // Rev 26: dari folder = laporan untuk kepentingan unit; daftar pelayanan dibatasi ke folder itu (dari menu Laporan tetap semua)
         const sc = isPelayanan(k) ? k.split('.').slice(0, 2).join('.') : k, vis = visibleUnits();
         const all = D.unit.filter(u => isPelayanan(u.kode_unit) && vis[u.kode_unit] && u.kode_unit.indexOf(sc + '.') === 0).map(u => u.kode_unit);
-        state.lkScope = sc; LK.pel = isPelayanan(k) ? [k] : all; LK.jenis = ['unit']; state.lkKeep = true; go('lp:kun'); break;
+        state.lkScope = sc; LK.pel = isPelayanan(k) ? [k] : all.slice(0, 1); LK.jenis = ['unit']; state.lkKeep = true; go('lp:kun'); break;
       }
       case 'fd-set': unitSetting(k); break;
       case 'go-m': go(k); break;
