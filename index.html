@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 30, NEED_CODE_REV = 18;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 31, NEED_CODE_REV = 18;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -504,6 +504,8 @@
   const AKSES_MV = 3;
   // Unit yang tampil pada daftar Atur Akses dan Master Pengorganisasian: sampai 3 bagian kode (jenis, mis. N.02.07 / R.01.01); N.01 tidak ditampilkan
   const tampilAk = c => !/^N\.01(\.|$)/.test(c) && String(c).split('.').length <= 3;
+  // Rev 31: pada daftar Atur Akses hanya N.02/N.03 yang sampai unit pelayanan (3 bagian); modul lain sampai kategori (mis. R.01); N.01 tidak tampil
+  const tampilAkses = c => !/^N\.01(\.|$)/.test(c) && String(c).split('.').length <= (/^N\.0[23](\.|$)/.test(c) ? 3 : 2);
   const FLAG_NAMA = { L: 'Lihat', I: 'Tambah', C: 'Cetak', E: 'Ubah', D: 'Hapus' };
   const FLAG_URUT = ['L', 'I', 'C', 'E', 'D'];
   function parseAkses(s) {
@@ -2338,9 +2340,9 @@
     const u = D.users.find(x => x.username === username);
     if (!u || u.role === 'Admin') return;
     const a = parseAkses(u.akses);
-    // Rev 29: daftar unit sampai 3 bagian kode (unit/jenis pelayanan, mis. N.02.07, R.01.01) untuk semua modul; N.01 tidak tampil; hak pada folder berlaku ke semua isinya (jenis, sub-jenis, pemeriksaan)
-    const units = unitList().filter(x => tampilAk(x.u.kode_unit));
-    const hid = Object.keys(a.u || {}).filter(k => !tampilAk(k));
+    // Rev 29: daftar unit sampai 3 bagian kode Rev 31: N.02/N.03 sampai unit pelayanan (N.02.07), modul lain sampai kategori (R.01); N.01 tidak tampil; hak pada folder berlaku ke semua isinya (jenis, sub-jenis, pemeriksaan)
+    const units = unitList().filter(x => tampilAkses(x.u.kode_unit));
+    const hid = Object.keys(a.u || {}).filter(k => !tampilAkses(k));
     $('#modal').classList.add('ak-wide');
     const box = (g, k, f, allowed) => '<td class="ck">' + (allowed.indexOf(f) > -1 ? '<input type="checkbox" data-g="' + g + '" data-k="' + esc(k) + '" data-f="' + f + '"' + (String((g === 'm' ? a.m : a.u)[k] || '').indexOf(f) > -1 ? ' checked' : '') + ' aria-label="' + esc(FLAG_NAMA[f] + ' ' + k) + '">' : '<span class="muted">–</span>') + '</td>';
     const head = (g, first) => '<thead><tr><th>' + first + '</th>' + FLAG_URUT.map(f => '<th class="ck">' + FLAG_NAMA[f] + '<br><button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="1">Semua</button> · <button type="button" class="link-sm" data-act="ak-col" data-g="' + g + '" data-f="' + f + '" data-v="0">Kosong</button></th>').join('') + '</tr></thead>';
