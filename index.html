@@ -455,7 +455,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 31, NEED_CODE_REV = 18;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 32, NEED_CODE_REV = 19;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -2208,7 +2208,7 @@
       '<div class="table-responsive"><table class="t tidy"><thead><tr>' + def.cols.map(c => '<th' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + esc(c.l) + '</th>').join('') + (showAct ? '<th class="act">Aksi</th>' : '') + '</tr></thead><tbody>' +
       (view.length ? view.map(x => '<tr' + trCls('', x.r) + '>' + def.cols.map(c => '<td' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + c.v(x.r, x.d) + '</td>').join('') +
         (showAct ? '<td class="act">' + (x.r._pend ? pendChip(x.r) : x.r._virt ? '<button class="btn btn-outline btn-sm" data-act="go-m" data-k="' + esc(x.r._virt) + '">Kelola di ' + (x.r._virt === 'm:RM' ? 'Master Rekam Medis' : 'Master Pihak Ketiga') + '</button>' : '<div class="btn-row">' +
-          (t === 'Unit' && bisaSetelan() && /^N\.0[23](\.|$)/.test(x.r.kode_unit) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="fd-set" data-k="' + esc(x.r.kode_unit) + '" title="Setelan: tampil di form, petugas, Unit asal, TTD" aria-label="Setelan">⚙️</button>' : '') +
+          (t === 'Unit' && bisaSetelan() && /^(N\.0[23]|[PQRSV])(\.|$)/.test(x.r.kode_unit) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="fd-set" data-k="' + esc(x.r.kode_unit) + '" title="Setelan: tampil di form, petugas, Unit asal, TTD" aria-label="Setelan">⚙️</button>' : '') +
           (mpOk(t, 'E', { code: x.r.kode_unit, lv: t === 'Unit' ? S.lv : undefined, mod: S.mod }) ? '<button class="btn btn-outline btn-sm btn-ic" data-act="edit" data-t="' + t + '" data-k="' + esc(x.r[def.key]) + '" title="Ubah" aria-label="Ubah">✏️</button>' : '') +
           (mpOk(t, 'D', { code: x.r.kode_unit, lv: t === 'Unit' ? S.lv : undefined, mod: S.mod }) ? '<button class="btn btn-danger btn-sm btn-ic" data-act="del" data-t="' + t + '" data-k="' + esc(x.r[def.key]) + '" title="Hapus" aria-label="Hapus">🗑️</button>' : '') + '</div>') + '</td>' : '') + '</tr>').join('')
         : '<tr><td colspan="' + (def.cols.length + (showAct ? 1 : 0)) + '" class="empty">Belum ada data.</td></tr>') + '</tbody></table></div>' +
