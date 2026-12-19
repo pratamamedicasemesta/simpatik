@@ -359,6 +359,17 @@
     .pr-page{page-break-after:always}.pr-page:last-child{page-break-after:auto}
     .lk-tbl .lk-sub td{color:#475569;font-size:12.5px}
     .lk-tbl td,.lk-tbl th{white-space:nowrap}
+    .lk-tbl.lk-dense{min-width:0}.lk-tbl.lk-dense th,.lk-tbl.lk-dense td{padding:6px 5px;font-size:12px}
+    .lk-tbl.lk-dense td.num,.lk-tbl.lk-dense th.num{text-align:center}
+    .lk-tbl.lk-dense th:nth-child(n+4),.lk-tbl.lk-dense td:nth-child(n+4){min-width:30px}
+    #printArea table.pr-dense{table-layout:fixed;width:100%;font-size:7.5px;line-height:1.25}
+    #printArea table.pr-dense th,#printArea table.pr-dense td{padding:2px 1px;overflow-wrap:normal;word-break:normal;white-space:nowrap;overflow:hidden;text-align:center;vertical-align:middle;border-color:#64748b}
+    #printArea table.pr-dense th{font-size:7px;background:#e2e8f0}
+    #printArea table.pr-dense td.nm,#printArea table.pr-dense th:nth-child(3){white-space:normal;overflow-wrap:break-word;text-align:left;padding:2px 4px}
+    #printArea table.pr-dense td.tt{text-align:right;padding-right:3px;font-weight:600}
+    #printArea table.pr-dense tr.lk-sec td{background:#f1f5f9;font-weight:700}
+    #printArea table.pr-dense tr.lk-sub td{color:#475569;font-style:italic}
+    #printArea table.pr-dense thead{display:table-header-group}
     .dv-bars{display:flex;align-items:flex-end;gap:6px;height:150px;overflow-x:auto}
     .dv-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;flex:1;min-width:34px;height:100%}
     .dv-bar{width:70%;max-width:34px;background:var(--primary);border-radius:4px 4px 0 0;min-height:2px}
@@ -478,7 +489,7 @@
   const today = () => dstr(new Date());
   const addDays = (iso, n) => { const p = iso.split('-'); const d = new Date(+p[0], +p[1] - 1, +p[2] + n); return dstr(d); };
   const monthStart = () => today().slice(0, 8) + '01';
-  const UI_REV = 36, NEED_CODE_REV = 20;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
+  const UI_REV = 37, NEED_CODE_REV = 20;   // revisi tampilan; revisi minimum Code.gs yang dibutuhkan
   const SEP = '. ';   // pemisah kode dan nama (mis. "N.02. Manajemen Pelayanan Medis")
   const PAGE = 25;
   const MAX_BARIS = 60;
@@ -2846,10 +2857,22 @@
     return { heads: heads, body: body, foot: foot, per: m.per, nCols: cols.length };
   }
   function lkHtml(t, forPrint) {
-    const td = (v, i) => '<td' + (i < 2 ? ' style="text-align:center"' : i === 2 ? '' : ' class="num" style="text-align:right"') + '>' + (i < 3 ? esc(v) : lkNum(v)) + '</td>';
+    // Rev 37: tabel lebar (mis. harian sebulan: 31 kolom tanggal) dirapikan — kolom diatur lebarnya, angka tidak terpotong per digit
+    const nT = t.heads.length, dense = nT > 14, nomCol = /^NOMINAL/.test(t.heads[nT - 1]), core = nomCol ? t.heads.slice(0, -1) : t.heads;
+    const hasLP = core[core.length - 3] === 'L' && core[core.length - 2] === 'P', tail = (hasLP ? 3 : 1) + (nomCol ? 1 : 0);
+    const td = (v, i) => {
+      if (dense) return '<td class="' + (i < 2 ? 'c' : i === 2 ? 'nm' : i >= nT - tail ? 'tt' : 'num') + '">' + (i < 3 ? esc(v) : lkNum(v)) + '</td>';
+      return '<td' + (i < 2 ? ' style="text-align:center"' : i === 2 ? '' : ' class="num" style="text-align:right"') + '>' + (i < 3 ? esc(v) : lkNum(v)) + '</td>';
+    };
     const rows = t.body.map(r => '<tr' + (r.sec ? ' class="lk-sec"' : r.sub ? ' class="lk-sub"' : '') + '>' + r.cells.map((v, i) => td(v, i)).join('') + '</tr>');
+    if (forPrint && dense) {
+      const sum = (hasLP ? [2.9, 2.9, 4.2] : [4.2]).concat(nomCol ? [7] : []), wTail = sum.reduce((x, y) => x + y, 0), nDay = nT - 3 - tail, wNo = 2.6, wKd = 6.2;
+      const wDay = Math.min(2.8, (100 - wNo - wKd - wTail - 17) / Math.max(nDay, 1)), wNm = 100 - wNo - wKd - wTail - wDay * nDay;
+      const cg = [wNo, wKd, wNm].concat(Array(nDay).fill(wDay), sum);
+      return '<table class="pr-ls pr-dense"><colgroup>' + cg.map(w => '<col style="width:' + w.toFixed(2) + '%">').join('') + '</colgroup><thead><tr>' + t.heads.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+    }
     if (forPrint) return prTable(t.heads, rows, 'pr-ls');
-    return '<div class="table-responsive"><table class="t tidy lk-tbl"><thead><tr>' + t.heads.map((h, i) => '<th' + (i > 2 ? ' class="num"' : '') + '>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+    return '<div class="table-responsive"><table class="t tidy lk-tbl' + (dense ? ' lk-dense' : '') + '"><thead><tr>' + t.heads.map((h, i) => '<th' + (i > 2 ? ' class="num"' : '') + '>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
   }
   async function renderLapKunjungan() {
     if (!LK.tgl) { LK.tgl = today(); LK.bln = today().slice(0, 7); LK.thn = String(new Date().getFullYear()); }
